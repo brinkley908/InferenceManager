@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using InferenceManager.Core;
@@ -19,6 +20,24 @@ public sealed partial class ModelsViewModel : ViewModelBase
         _searchDirectoriesText = string.Join('\n', _services.Settings.ModelSearchDirectories);
         _useMockModels = _services.Settings.UseMockModels;
         UpdateSelectionStatus();
+        _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
+    }
+
+    /// <summary>
+    /// Keeps this page synchronised with the shared settings instance so that
+    /// changes made on other pages (for example the Configuration page's model
+    /// search directories) are reflected immediately.
+    /// </summary>
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(InferenceServerSettings.ModelSearchDirectories))
+        {
+            SearchDirectoriesText = string.Join('\n', _services.Settings.ModelSearchDirectories);
+        }
+        else if (e.PropertyName is nameof(InferenceServerSettings.SelectedModelPath))
+        {
+            UpdateSelectionStatus();
+        }
     }
 
     public ObservableCollection<GGUFModelInfo> DiscoveredModels { get; } = new();

@@ -14,95 +14,105 @@ public static class LaunchCommandBuilder
     public const string RedactedSecret = "********";
 
     /// <summary>
-    /// Builds the llama-server argument list. The API key, when configured,
-    /// is replaced with <see cref="RedactedSecret"/> so previews and logs can
-    /// never leak the secret.
+    /// Builds the authoritative llama-server argument list used to launch the
+    /// real process. The configured API key is passed through verbatim (as a
+    /// single structured argument — never shell-quoted) because the backend
+    /// must receive the actual credential. Redaction applies only to previews,
+    /// logs and diagnostics.
     /// </summary>
     public static IReadOnlyList<string> BuildArguments(InferenceServerSettings settings)
     {
+        var arguments = new List<string>();
+
+        foreach (var (option, value) in BuildArgumentPairs(settings, redactApiKey: false))
+        {
+            arguments.Add(option);
+            if (value is not null)
+            {
+                arguments.Add(value);
+            }
+        }
+
+        return arguments;
+    }
+
+    /// <summary>
+    /// Builds the ordered (option, value) pairs that describe the launch
+    /// arguments. A null value marks a value-less flag. When <paramref name="redactApiKey"/> is
+    /// true the API key is replaced with <see cref="RedactedSecret"/>; previews pass
+    /// true, the real process launch passes false.
+    /// </summary>
+    private static List<(string Option, string? Value)> BuildArgumentPairs(InferenceServerSettings settings, bool redactApiKey)
+    {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var arguments = new List<string>();
+        var pairs = new List<(string, string?)>();
 
         if (!string.IsNullOrWhiteSpace(settings.SelectedModelPath))
         {
-            arguments.Add("--model");
-            arguments.Add(settings.SelectedModelPath);
+            pairs.Add(("--model", settings.SelectedModelPath));
         }
 
         if (settings.GpuDevices.Count > 0)
         {
-            arguments.Add("--device");
-            arguments.Add(string.Join(",", settings.GpuDevices));
+            pairs.Add(("--device", string.Join(",", settings.GpuDevices)));
         }
 
         if (!string.IsNullOrWhiteSpace(settings.SplitMode))
         {
-            arguments.Add("--split-mode");
-            arguments.Add(settings.SplitMode!.Trim());
+            pairs.Add(("--split-mode", settings.SplitMode!.Trim()));
         }
 
         if (settings.ContextSize > 0)
         {
-            arguments.Add("--ctx-size");
-            arguments.Add(settings.ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            pairs.Add(("--ctx-size", settings.ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         if (settings.ParallelSlots > 0)
         {
-            arguments.Add("--parallel");
-            arguments.Add(settings.ParallelSlots.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            pairs.Add(("--parallel", settings.ParallelSlots.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         if (settings.KvUnified)
         {
-            arguments.Add("--kv-unified");
+            pairs.Add(("--kv-unified", null));
 
             if (settings.KvUnifiedPerSlotContext is > 0)
             {
-                arguments.Add("--kv-unified-per-slot");
-                arguments.Add(settings.KvUnifiedPerSlotContext.Value
-                    .ToString(System.Globalization.CultureInfo.InvariantCulture));
+                pairs.Add(("--kv-unified-per-slot", settings.KvUnifiedPerSlotContext.Value
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }
         }
 
         if (settings.AutoFit)
         {
-            arguments.Add("--fit");
-            arguments.Add("on");
+            pairs.Add(("--fit", "on"));
         }
 
         if (settings.FlashAttention)
         {
-            arguments.Add("--flash-attn");
-            arguments.Add("on");
+            pairs.Add(("--flash-attn", "on"));
         }
 
         if (!string.IsNullOrWhiteSpace(settings.KCacheQuantization))
         {
-            arguments.Add("--cache-type-k");
-            arguments.Add(settings.KCacheQuantization!.Trim());
+            pairs.Add(("--cache-type-k", settings.KCacheQuantization!.Trim()));
         }
 
         if (!string.IsNullOrWhiteSpace(settings.VCacheQuantization))
         {
-            arguments.Add("--cache-type-v");
-            arguments.Add(settings.VCacheQuantization!.Trim());
+            pairs.Add(("--cache-type-v", settings.VCacheQuantization!.Trim()));
         }
 
-        arguments.Add("--host");
-        arguments.Add(settings.ApiHost.Trim());
-
-        arguments.Add("--port");
-        arguments.Add(settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        pairs.Add(("--host", settings.ApiHost.Trim()));
+        pairs.Add(("--port", settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture)));
 
         if (!string.IsNullOrEmpty(settings.ApiKey))
         {
-            arguments.Add("--api-key");
-            arguments.Add(RedactedSecret);
+            pairs.Add(("--api-key", redactApiKey ? RedactedSecret : settings.ApiKey));
         }
 
-        return arguments;
+        return pairs;
     }
 
     /// <summary>
@@ -129,9 +139,12 @@ public static class LaunchCommandBuilder
 
         lines.Add("    " + QuoteIfNecessary(executable) + " \\");
 
-        foreach (var argument in BuildArguments(settings))
+        // Each option and its associated value share one line where practical.
+        foreach (var (option, value) in BuildArgumentPairs(settings, redactApiKey: true))
         {
-            lines.Add("    " + QuoteIfNecessary(argument) + " \\");
+            lines.Add(value is null
+                ? "    " + option + " \\"
+                : "    " + option + " " + QuoteIfNecessary(value) + " \\");
         }
 
         if (lines.Count > 0)

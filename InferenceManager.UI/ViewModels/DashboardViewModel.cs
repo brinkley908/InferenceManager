@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -37,6 +38,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private readonly InferenceServerController? _controller;
     private readonly Action<Action> _uiPost;
     private readonly HardwareMonitorService? _hardwareMonitor;
+    private readonly InferenceServerSettings? _settings;
     private string? _failureReason;
     private HardwareSnapshot? _hardwareSnapshot;
 
@@ -49,7 +51,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     }
 
     public DashboardViewModel(InferenceServerController controller)
-        : this(controller, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action), null)
+        : this(controller, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action))
     {
     }
 
@@ -62,15 +64,29 @@ public sealed partial class DashboardViewModel : ViewModelBase
     /// cards (CPU, system memory, GPU) show live measurements taken from the
     /// host, independent of the inference server lifecycle.
     /// </param>
-    public DashboardViewModel(InferenceServerController controller, Action<Action> uiPost, HardwareMonitorService? hardwareMonitor = null)
+    /// <param name="settings">
+    /// Optional shared settings instance. When supplied, the selected model and
+    /// backend cards reflect the shared configuration and update immediately
+    /// when any page changes it.
+    /// </param>
+    public DashboardViewModel(
+        InferenceServerController controller,
+        Action<Action> uiPost,
+        HardwareMonitorService? hardwareMonitor = null,
+        InferenceServerSettings? settings = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _hardwareMonitor = hardwareMonitor;
+        _settings = settings;
         _hardwareSnapshot = hardwareMonitor?.Latest;
         if (_hardwareMonitor is not null)
         {
             _hardwareMonitor.Sampled += OnHardwareSampled;
+        }
+        if (_settings is not null)
+        {
+            _settings.PropertyChanged += OnSettingsPropertyChanged;
         }
         _controller.StateChanged += OnControllerStateChanged;
         _controller.LogLineReceived += OnControllerLogLine;
@@ -106,9 +122,13 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     public string ServerStatusText => MetricFormat.FormatState(Snapshot.State);
 
-    public string SelectedModelText => MetricFormat.OrNotAvailable(Snapshot.SelectedModelName);
+    public string SelectedModelText => _settings is not null && !string.IsNullOrWhiteSpace(_settings.SelectedModelPath)
+        ? System.IO.Path.GetFileName(_settings.SelectedModelPath)
+        : MetricFormat.OrNotAvailable(Snapshot.SelectedModelName);
 
-    public string SelectedBackendText => MetricFormat.OrNotAvailable(Snapshot.SelectedBackendName);
+    public string SelectedBackendText => _settings is not null && !string.IsNullOrWhiteSpace(_settings.LlamaServerPath)
+        ? _settings.LlamaServerPath
+        : MetricFormat.OrNotAvailable(Snapshot.SelectedBackendName);
 
     public string ActiveDriverText => MetricFormat.OrNotAvailable(Snapshot.ActiveDriverName);
 
@@ -231,6 +251,19 @@ public sealed partial class DashboardViewModel : ViewModelBase
         if (_controller is not null)
         {
             await _controller.RestartAsync();
+        }
+    }
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(InferenceServerSettings.SelectedModelPath)
+            or nameof(InferenceServerSettings.LlamaServerPath))
+        {
+            _uiPost(() =>
+            {
+                OnPropertyChanged(nameof(SelectedModelText));
+                OnPropertyChanged(nameof(SelectedBackendText));
+            });
         }
     }
 

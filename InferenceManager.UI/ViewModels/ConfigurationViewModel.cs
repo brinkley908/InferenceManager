@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using InferenceManager.Core;
@@ -16,11 +17,48 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     /// <summary>Guards against settings feedback loops while properties are being initialised.</summary>
     private bool _isLoading;
 
+    /// <summary>
+    /// True while this view model is writing its own values into the shared
+    /// settings instance. Settings change notifications raised by that write-back
+    /// must be ignored, otherwise the re-entrant handler would overwrite the view
+    /// model's properties (and therefore the shared settings) mid-write with
+    /// stale, partially-initialised values.
+    /// </summary>
+    private bool _writeBackInProgress;
+
     public ConfigurationViewModel(AppServices services)
     {
         _services = services;
 
         LoadFromSettings();
+        RefreshDerivedText();
+        _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
+    }
+
+    /// <summary>
+    /// Reflects changes made to the shared settings by any other page — for
+    /// example a model selected on the Models page — so the generated command
+    /// preview and validation summary update immediately.
+    /// </summary>
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_writeBackInProgress)
+        {
+            return;
+        }
+
+        _writeBackInProgress = true;
+        _isLoading = true;
+        try
+        {
+            LoadFromSettings();
+        }
+        finally
+        {
+            _writeBackInProgress = false;
+            _isLoading = false;
+        }
+
         RefreshDerivedText();
     }
 
@@ -153,22 +191,36 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     private void WriteBackToSettings()
     {
         var settings = _services.Settings;
-        settings.LlamaServerPath = NullIfEmpty(LlamaServerPath);
-        settings.BackendLibraryDirectories = SplitLines(BackendLibraryDirectories);
-        settings.ModelSearchDirectories = SplitLines(ModelSearchDirectories);
-        settings.GpuDevices = SplitCommaSeparated(GpuDevices);
-        settings.SplitMode = NullIfEmpty(SplitMode);
-        settings.ApiHost = ApiHost.Trim();
-        settings.ApiPort = ApiPort ?? 0;
-        settings.ContextSize = ContextSize ?? 0;
-        settings.ParallelSlots = ParallelSlots ?? 0;
-        settings.AutoFit = AutoFit;
-        settings.FlashAttention = FlashAttention;
-        settings.KvUnified = KvUnified;
-        settings.KvUnifiedPerSlotContext = KvUnifiedPerSlotContext;
-        settings.KCacheQuantization = NullIfEmpty(KCacheQuantization);
-        settings.VCacheQuantization = NullIfEmpty(VCacheQuantization);
-        settings.ApiKey = NullIfEmpty(ApiKey);
+
+        // Guard the whole write-back: each settings write raises PropertyChanged
+        // synchronously, and the re-entrant handler must not overwrite this view
+        // model's properties with stale settings values mid-write.
+        _writeBackInProgress = true;
+        _isLoading = true;
+        try
+        {
+            settings.LlamaServerPath = NullIfEmpty(LlamaServerPath);
+            settings.BackendLibraryDirectories = SplitLines(BackendLibraryDirectories);
+            settings.ModelSearchDirectories = SplitLines(ModelSearchDirectories);
+            settings.GpuDevices = SplitCommaSeparated(GpuDevices);
+            settings.SplitMode = NullIfEmpty(SplitMode);
+            settings.ApiHost = ApiHost.Trim();
+            settings.ApiPort = ApiPort ?? 0;
+            settings.ContextSize = ContextSize ?? 0;
+            settings.ParallelSlots = ParallelSlots ?? 0;
+            settings.AutoFit = AutoFit;
+            settings.FlashAttention = FlashAttention;
+            settings.KvUnified = KvUnified;
+            settings.KvUnifiedPerSlotContext = KvUnifiedPerSlotContext;
+            settings.KCacheQuantization = NullIfEmpty(KCacheQuantization);
+            settings.VCacheQuantization = NullIfEmpty(VCacheQuantization);
+            settings.ApiKey = NullIfEmpty(ApiKey);
+        }
+        finally
+        {
+            _writeBackInProgress = false;
+            _isLoading = false;
+        }
     }
 
     private void RefreshDerivedText()

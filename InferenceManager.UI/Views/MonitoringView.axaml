@@ -89,7 +89,7 @@
 			<!-- Inference-process attribution: still placeholders -->
 			<TextBlock Classes="sectionTitle" Text="Inference process" FontSize="16" />
 			<TextBlock Classes="muted" TextWrapping="Wrap"
-					   Text="Metrics attributable specifically to the managed inference process remain placeholders until inference instrumentation is implemented. On this platform the Windows inference process lifecycle is simulated; all hardware figures above are real." />
+					   Text="{Binding ProcessAttributionText}" />
 			<WrapPanel>
 				<controls:MetricCard Margin="0,0,16,16"
 									  Title="Generation throughput"

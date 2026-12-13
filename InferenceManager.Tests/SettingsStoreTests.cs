@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using InferenceManager.Core;
 
 namespace InferenceManager.Tests;
@@ -83,6 +84,20 @@ public class SettingsStoreTests : IDisposable
         var settings = store.Load();
 
         Assert.Equal(1234, settings.ApiPort);
+    }
+
+    [Fact]
+    public void SettingChangeRaisesPropertyChangedWithMemberName()
+    {
+        var settings = new InferenceServerSettings();
+        var changed = new List<string?>();
+        ((INotifyPropertyChanged)settings).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        settings.ApiPort = 4321;
+        settings.ApiPort = 4321; // No-op: same value must not raise an event.
+        settings.GpuDevices = ["CUDA0"];
+
+        Assert.Equal(["ApiPort", "GpuDevices"], changed);
     }
 
     [Fact]

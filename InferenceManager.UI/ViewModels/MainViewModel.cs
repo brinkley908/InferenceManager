@@ -20,7 +20,7 @@ public partial class MainViewModel : ViewModelBase
 
     public MainViewModel(AppServices services)
     {
-        Sections.Add(new NavigationItemViewModel("Dashboard", "\u25CE", new DashboardViewModel(services.ServerController, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action), services.HardwareMonitor)));
+        Sections.Add(new NavigationItemViewModel("Dashboard", "\u25CE", new DashboardViewModel(services.ServerController, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action), services.HardwareMonitor, services.Settings)));
         Sections.Add(new NavigationItemViewModel("Models", "\u25A4", new ModelsViewModel(services)));
         Sections.Add(new NavigationItemViewModel("Configuration", "\u2699", new ConfigurationViewModel(services)));
         Sections.Add(new NavigationItemViewModel("Profiles", "\u274F", new ProfilesViewModel()));

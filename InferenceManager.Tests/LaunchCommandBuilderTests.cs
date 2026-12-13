@@ -23,7 +23,7 @@ public class LaunchCommandBuilderTests
     };
 
     [Fact]
-    public void ApiKeyIsRedactedInPreviewAndArguments()
+    public void ApiKeyIsRedactedInPreviewButProcessArgumentsCarryTheOriginalKey()
     {
         var settings = BaselineSettings();
 
@@ -32,8 +32,11 @@ public class LaunchCommandBuilderTests
 
         Assert.Contains("********", preview);
         Assert.DoesNotContain("super-secret-key", preview);
-        Assert.DoesNotContain("super-secret-key", string.Join(' ', arguments));
-        Assert.Contains("--api-key", arguments);
+
+        // The real process must receive the actual configured API key.
+        var index = arguments.ToList().IndexOf("--api-key");
+        Assert.True(index >= 0, "The generated argument list must contain --api-key.");
+        Assert.Equal("super-secret-key", arguments[index + 1]);
     }
 
     [Fact]
@@ -49,7 +52,7 @@ public class LaunchCommandBuilderTests
             "--parallel 4 " +
             "--kv-unified --kv-unified-per-slot 98304 " +
             "--fit on --flash-attn on " +
-            "--host 192.168.1.149 --port 1234 --api-key ********",
+            "--host 192.168.1.149 --port 1234 --api-key super-secret-key",
             string.Join(' ', arguments));
     }
 

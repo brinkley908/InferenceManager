@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using InferenceManager.Core;
 
@@ -70,6 +71,16 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         : Snapshot?.LastError is { Length: > 0 } error
             ? "Sampling degraded: " + error
             : "Live hardware sampling active (real measurements).";
+
+    /// <summary>
+    /// Platform-aware note about the managed inference process lifecycle. The
+    /// Windows simulated-operation wording is never shown on Linux.
+    /// </summary>
+    public string ProcessAttributionText =>
+        "Metrics attributable specifically to the managed inference process remain placeholders until inference instrumentation is implemented. " +
+        (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? "On this platform the Windows inference process lifecycle is simulated; all hardware figures above are real."
+            : "On this platform the managed inference process lifecycle is real (Linux process supervision); all hardware figures above are real.");
 
     public string HostnameText => MetricFormat.OrNotAvailable(Snapshot?.Inventory?.Hostname);
 
