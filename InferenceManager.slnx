@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="InferenceManager.Core/InferenceManager.Core.csproj" />
+  <Project Path="InferenceManager.Infrastructure.Linux/InferenceManager.Infrastructure.Linux.csproj" />
+  <Project Path="InferenceManager.Tests/InferenceManager.Tests.csproj" />
+  <Project Path="InferenceManager.UI/InferenceManager.UI.csproj" />
+</Solution>
