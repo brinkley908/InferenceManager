@@ -1,4 +1,5 @@
 using InferenceManager.Core;
+using InferenceManager.Infrastructure.Linux;
 using Xunit;
 
 namespace InferenceManager.Tests;
@@ -24,9 +25,9 @@ public sealed class InferenceServerControllerTests : IDisposable
 
     public void Dispose() => _controller.Dispose();
 
-    private InferenceServerController CreateController(bool valid) => new(
+    private InferenceServerController CreateController(bool valid, IProcessRunner? runner = null) => new(
         CreateSettings(),
-        _runner,
+        runner ?? _runner,
         _probe,
         externalScanner: NoExternalProcessScanner.Instance,
         checkPortAvailability: false,
@@ -83,7 +84,10 @@ public sealed class InferenceServerControllerTests : IDisposable
     {
         _probe.IsReady = true;
 
-        using var controller = CreateController(valid: false);
+        // Validation is deliberately relaxed in simulated mode, so this test
+        // exercises real (non-simulated) validation via LinuxProcessRunner.
+        // No process is ever launched: validation fails before the launch step.
+        using var controller = CreateController(valid: false, runner: new LinuxProcessRunner());
         var states = new List<ServerState>();
         var logs = new List<ServerLogLine>();
         controller.StateChanged += state => { lock (states) { states.Add(state); } };
@@ -94,6 +98,101 @@ public sealed class InferenceServerControllerTests : IDisposable
         Assert.Equal(ServerState.Failed, controller.State);
         Assert.Empty(_runner.LaunchedProcesses);
         Assert.Contains(logs, line => line.Text.Contains("validation failed", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Simulated_start_succeeds_with_empty_backend_and_model_configuration()
+    {
+        _probe.IsReady = true;
+
+        // Intentionally no backend executable, no model file and an unused
+        // port: simulated operation must not require real Linux resources.
+        var settings = new InferenceServerSettings
+        {
+            LlamaServerPath = string.Empty,
+            SelectedModelPath = string.Empty,
+            ApiHost = "127.0.0.1",
+            ApiPort = 18080,
+        };
+
+        using var controller = new InferenceServerController(
+            settings,
+            _runner,
+            _probe,
+            externalScanner: NoExternalProcessScanner.Instance,
+            readinessTimeout: TimeSpan.FromSeconds(5),
+            readinessPollInterval: TimeSpan.FromMilliseconds(5),
+            stopGracePeriod: TimeSpan.FromMilliseconds(50));
+
+        Assert.True(controller.IsSimulated);
+
+        await controller.StartAsync();
+
+        Assert.Equal(ServerState.Running, controller.State);
+        Assert.Single(_runner.LaunchedProcesses);
+        Assert.DoesNotContain(Logs(), line => line.Text.Contains("validation failed", StringComparison.OrdinalIgnoreCase));
+
+        await controller.StopAsync();
+        Assert.Equal(ServerState.Stopped, controller.State);
+
+        await controller.RestartAsync();
+        Assert.Equal(ServerState.Running, controller.State);
+        Assert.Equal(2, _runner.LaunchedProcesses.Count);
+    }
+
+    [Fact]
+    public async Task Real_mode_validation_still_rejects_empty_backend_and_model_configuration()
+    {
+        _probe.IsReady = true;
+
+        var settings = new InferenceServerSettings
+        {
+            LlamaServerPath = string.Empty,
+            SelectedModelPath = string.Empty,
+            ApiHost = "127.0.0.1",
+            ApiPort = 18080,
+        };
+
+        using var controller = new InferenceServerController(
+            settings,
+            new LinuxProcessRunner(),
+            _probe,
+            externalScanner: NoExternalProcessScanner.Instance,
+            checkPortAvailability: false,
+            readinessTimeout: TimeSpan.FromSeconds(5),
+            readinessPollInterval: TimeSpan.FromMilliseconds(5),
+            stopGracePeriod: TimeSpan.FromMilliseconds(50));
+
+        Assert.False(controller.IsSimulated);
+
+        var logs = new List<ServerLogLine>();
+        controller.LogLineReceived += line => { lock (logs) { logs.Add(line); } };
+
+        await controller.StartAsync();
+
+        Assert.Equal(ServerState.Failed, controller.State);
+        Assert.Empty(_runner.LaunchedProcesses);
+
+        var text = string.Join(" | ", logs.Select(line => line.Text));
+        Assert.Contains("Backend executable is not configured", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("No model file selected", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Simulated_mode_still_validates_basic_settings_sanity()
+    {
+        var settings = new InferenceServerSettings
+        {
+            LlamaServerPath = string.Empty,
+            SelectedModelPath = string.Empty,
+            ApiHost = "127.0.0.1",
+            ApiPort = 0,
+        };
+
+        var result = new PreLaunchValidator(simulatedOperation: true).Validate(settings);
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Issues, issue => issue.Contains("API port", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

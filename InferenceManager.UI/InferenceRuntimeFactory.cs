@@ -35,11 +35,17 @@ public static class InferenceRuntimeFactory
         ArgumentNullException.ThrowIfNull(settings);
 
         var runner = CreateProcessRunner();
+        bool simulated = runner.IsSimulated;
+
+        // The controller ties pre-launch validation relaxation exclusively to
+        // the process runner: simulated operation (Windows development) does
+        // not require a real llama-server binary, GGUF model file or free
+        // port, while real Linux operation keeps every validation check.
         return new InferenceServerController(
             settings,
             runner,
             CreateReadinessProbe(settings, runner),
-            CreateExternalProcessScanner(),
-            TcpPortAvailabilityChecker.Instance);
+            externalScanner: simulated ? null : CreateExternalProcessScanner(),
+            portChecker: simulated ? null : TcpPortAvailabilityChecker.Instance);
     }
 }

@@ -34,11 +34,8 @@ public sealed class SimulatedProcessRunner : IProcessRunner
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(executable))
-        {
-            throw new InvalidOperationException("No backend executable is configured.");
-        }
-
+        // Nothing is ever executed here, so a configured executable is not
+        // required in simulated mode; an empty path is recorded as-is.
         var process = new SimulatedProcess(executable, arguments, AutoEmit);
         _launched.Enqueue(process);
         return process;
@@ -115,7 +112,9 @@ public sealed class SimulatedProcess : IInferenceProcess
 
     private async System.Threading.Tasks.Task EmitScriptedStartupAsync(System.Threading.CancellationToken cancellationToken)
     {
-        var name = System.IO.Path.GetFileName(_executable);
+        var name = string.IsNullOrWhiteSpace(_executable)
+            ? InferenceServerSettings.UnsetExecutablePlaceholder
+            : System.IO.Path.GetFileName(_executable);
         var script = new[]
         {
             $"(simulated) {name} started with {_arguments.Count} argument(s) — simulated operation; no real inference is performed on this platform",

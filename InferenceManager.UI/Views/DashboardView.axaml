@@ -15,18 +15,22 @@
 				<Grid ColumnDefinitions="*,Auto">
 					<Grid Grid.Column="0"
 						  ColumnDefinitions="Auto,*"
-						  RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+						  RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
 						  VerticalAlignment="Center">
 						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Server status" Margin="0,4,24,4" />
 						<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ServerStatusText}" FontWeight="SemiBold" Margin="0,4,0,4" />
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="API endpoint" Margin="0,4,24,4" />
-						<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ApiEndpointText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Selected model" Margin="0,4,24,4" />
-						<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedModelText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
-						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="Selected backend" Margin="0,4,24,4" />
-						<TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedBackendText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
-						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="Active GPU driver" Margin="0,4,24,4" />
-						<TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ActiveDriverText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="Mode" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding OperationModeText}" TextWrapping="Wrap" Margin="0,4,0,4" />
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Last error" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FailureReasonText}" TextWrapping="Wrap" Margin="0,4,0,4" />
+						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="API endpoint" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ApiEndpointText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="Selected model" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SelectedModelText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="5" Grid.Column="0" Classes="muted" Text="Selected backend" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SelectedBackendText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="6" Grid.Column="0" Classes="muted" Text="Active GPU driver" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding ActiveDriverText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
 					</Grid>
 
 					<StackPanel Grid.Column="1"
@@ -37,13 +41,13 @@
 						<Button Classes="accent"
 								Content="Start"
 								Command="{Binding StartCommand}"
-								ToolTip.Tip="Inference process management is not implemented yet." />
+								ToolTip.Tip="Starts the configured llama-server process. Disabled while a lifecycle operation is in progress." />
 						<Button Content="Stop"
 								Command="{Binding StopCommand}"
-								ToolTip.Tip="Inference process management is not implemented yet." />
+								ToolTip.Tip="Gracefully stops the managed server (SIGTERM, then SIGKILL if it does not exit). Disabled unless a transition is in progress." />
 						<Button Content="Restart"
 								Command="{Binding RestartCommand}"
-								ToolTip.Tip="Inference process management is not implemented yet." />
+								ToolTip.Tip="Gracefully stops the server and starts a fresh process. Disabled unless the server is running." />
 					</StackPanel>
 				</Grid>
 			</Border>

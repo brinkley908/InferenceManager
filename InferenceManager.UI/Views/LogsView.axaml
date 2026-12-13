@@ -1,8 +1,36 @@
 <UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-			 xmlns:controls="using:InferenceManager.UI.Controls"
-			 x:Class="InferenceManager.UI.Views.LogsView">
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 xmlns:core="using:InferenceManager.Core"
+			 x:Class="InferenceManager.UI.Views.LogsView"
+			 x:DataType="vm:LogsViewModel">
 
-	<controls:PlaceholderPanel />
+	<Grid RowDefinitions="Auto,*">
+		<TextBlock Grid.Row="0"
+				   Text="{Binding ModeText}"
+				   TextWrapping="Wrap"
+				   Margin="24,16,24,8"
+				   IsVisible="{Binding IsSimulated}" />
+		<TextBlock Grid.Row="0"
+				   Text="{Binding ModeText}"
+				   TextWrapping="Wrap"
+				   Margin="24,16,24,8"
+				   Classes="muted"
+				   IsVisible="{Binding IsLive}" />
+
+		<ListBox Grid.Row="1"
+				 Margin="24,8,24,24"
+				 ItemsSource="{Binding Lines}"
+				 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+			<ListBox.ItemTemplate>
+				<DataTemplate x:DataType="core:ServerLogLine">
+					<TextBlock Text="{Binding DisplayText}"
+							   TextWrapping="Wrap"
+							   FontFamily="Consolas,Menlo,Cascadia Mono,monospace"
+							   FontSize="12" />
+				</DataTemplate>
+			</ListBox.ItemTemplate>
+		</ListBox>
+	</Grid>
 
 </UserControl>

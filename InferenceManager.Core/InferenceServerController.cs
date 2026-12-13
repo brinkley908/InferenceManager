@@ -42,7 +42,15 @@ public sealed class InferenceServerController : IDisposable
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _readinessProbe = readinessProbe ?? throw new ArgumentNullException(nameof(readinessProbe));
         _externalScanner = externalScanner ?? NoExternalProcessScanner.Instance;
-        _validator = new PreLaunchValidator(portChecker, fileExists, checkPortAvailability);
+
+        // Relaxed pre-launch validation is tied exclusively to the simulated
+        // process runner, never to settings or callers, so real (Linux)
+        // operation keeps every validation requirement.
+        _validator = new PreLaunchValidator(
+            portChecker,
+            fileExists,
+            checkPortAvailability && !runner.IsSimulated,
+            simulatedOperation: runner.IsSimulated);
         _readinessTimeout = readinessTimeout ?? TimeSpan.FromSeconds(60);
         _readinessPollInterval = readinessPollInterval ?? TimeSpan.FromMilliseconds(200);
         _stopGracePeriod = stopGracePeriod ?? TimeSpan.FromSeconds(10);
@@ -181,9 +189,12 @@ public sealed class InferenceServerController : IDisposable
 
         var arguments = LaunchCommandBuilder.BuildArguments(_settings);
         var environment = LaunchCommandBuilder.BuildEnvironment(_settings);
+        var executablePreview = string.IsNullOrWhiteSpace(_settings.LlamaServerPath)
+            ? InferenceServerSettings.UnsetExecutablePlaceholder
+            : _settings.LlamaServerPath;
         EmitLog(
             ServerLogStream.StandardOutput,
-            $"Launch command: {_settings.LlamaServerPath} {string.Join(" ", arguments)}");
+            $"Launch command: {executablePreview} {string.Join(" ", arguments)}");
 
         SetState(ServerState.Starting);
 

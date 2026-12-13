@@ -1,18 +1,59 @@
-using System.Collections.Generic;
+using System;
+using System.Collections.ObjectModel;
+using InferenceManager.Core;
 
 namespace InferenceManager.UI.ViewModels;
 
-public sealed class LogsViewModel : SectionViewModel
+/// <summary>
+/// Displays inference server output captured from the managed process. All
+/// lines have already passed through secret redaction in Core before being
+/// raised, so API keys never reach this view.
+/// </summary>
+public sealed class LogsViewModel : ViewModelBase
 {
-    public LogsViewModel() : base(
-        "Logs and Diagnostics",
-        "Application and server logs will appear here once logging is implemented. No log data is currently available.",
-        new[]
-        {
-            "Application and inference server log viewing with filtering.",
-            "Diagnostic report export with secrets redacted.",
-            "Backend capability and command-line validation results.",
-        })
+    private readonly InferenceServerController? _controller;
+    private readonly Action<Action> _uiPost;
+
+    /// <summary>Captured server output lines, oldest first.</summary>
+    public ObservableCollection<ServerLogLine> Lines { get; } = new();
+
+    public LogsViewModel()
     {
+        _uiPost = static action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
+    }
+
+    public LogsViewModel(InferenceServerController controller)
+        : this(controller, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action))
+    {
+    }
+
+    /// <summary>
+    /// Creates the logs view-model for a controller using an injectable
+    /// UI-thread dispatcher so capture can be tested without a GUI.
+    /// </summary>
+    public LogsViewModel(InferenceServerController controller, Action<Action> uiPost)
+    {
+        _controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
+        _controller.LogLineReceived += OnLogLineReceived;
+    }
+
+    public bool HasController => _controller is not null;
+
+    public bool IsSimulated => _controller?.IsSimulated == true;
+
+    public bool IsLive => !IsSimulated;
+
+    /// <summary>Plain-language banner text explaining the current mode.</summary>
+    public string ModeText =>
+        _controller is null
+            ? "No server controller is available on this platform."
+            : _controller.IsSimulated
+                ? "SIMULATED operation — output below is generated locally and does not reflect a real llama-server process or hardware."
+                : "Live — output below comes from the managed llama-server process.";
+
+    private void OnLogLineReceived(ServerLogLine line)
+    {
+        _uiPost(() => Lines.Add(line));
     }
 }

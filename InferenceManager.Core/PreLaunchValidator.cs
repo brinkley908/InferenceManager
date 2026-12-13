@@ -14,6 +14,7 @@ public sealed class PreLaunchValidator
     private readonly IPortAvailabilityChecker _portChecker;
     private readonly Func<string, bool> _fileExists;
     private readonly bool _checkPortAvailability;
+    private readonly bool _simulatedOperation;
 
     /// <param name="portChecker">Port occupancy checker; required when port checking is enabled.</param>
     /// <param name="fileExists">
@@ -24,14 +25,22 @@ public sealed class PreLaunchValidator
     /// Disable for simulated operation, where a non-local API host would
     /// otherwise produce misleading port-occupancy results.
     /// </param>
+    /// <param name="simulatedOperation">
+    /// Enables simulated-mode relaxation: the backend executable, GGUF model
+    /// file and API port occupancy are not required, because no real process
+    /// is ever launched. Basic settings sanity is still validated. This never
+    /// applies to real operation.
+    /// </param>
     public PreLaunchValidator(
         IPortAvailabilityChecker? portChecker = null,
         Func<string, bool>? fileExists = null,
-        bool checkPortAvailability = true)
+        bool checkPortAvailability = true,
+        bool simulatedOperation = false)
     {
         _portChecker = portChecker ?? TcpPortAvailabilityChecker.Instance;
         _fileExists = fileExists ?? File.Exists;
         _checkPortAvailability = checkPortAvailability;
+        _simulatedOperation = simulatedOperation;
     }
 
     public LaunchValidationResult Validate(InferenceServerSettings settings)
@@ -39,6 +48,14 @@ public sealed class PreLaunchValidator
         ArgumentNullException.ThrowIfNull(settings);
 
         var issues = settings.Validate().ToList();
+
+        if (_simulatedOperation)
+        {
+            // Simulated mode intentionally never launches a real process, so
+            // requiring a real backend executable, model file or free port
+            // would block simulated Start/Stop/Restart. Relaxed only here.
+            return new LaunchValidationResult(issues.Count == 0, issues);
+        }
 
         if (string.IsNullOrWhiteSpace(settings.LlamaServerPath))
         {
