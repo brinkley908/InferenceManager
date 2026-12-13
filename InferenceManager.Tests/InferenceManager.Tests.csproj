@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\InferenceManager.Core\InferenceManager.Core.csproj" />
+    <ProjectReference Include="..\InferenceManager.Infrastructure.Linux\InferenceManager.Infrastructure.Linux.csproj" />
   </ItemGroup>
 
 </Project>

@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="InferenceManager.Tests" />
+    <ProjectReference Include="..\InferenceManager.Core\InferenceManager.Core.csproj" />
+  </ItemGroup>
+
 </Project>

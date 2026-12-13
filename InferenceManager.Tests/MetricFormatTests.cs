@@ -64,6 +64,6 @@ public class MetricFormatTests
     {
         Assert.Equal("Stopped", MetricFormat.FormatState(ServerState.Stopped));
         Assert.Equal("Running", MetricFormat.FormatState(ServerState.Running));
-        Assert.Equal("Error", MetricFormat.FormatState(ServerState.Error));
+        Assert.Equal("Failed", MetricFormat.FormatState(ServerState.Failed));
     }
 }

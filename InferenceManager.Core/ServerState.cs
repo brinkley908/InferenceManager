@@ -10,5 +10,5 @@ public enum ServerState
     Starting = 2,
     Running = 3,
     Stopping = 4,
-    Error = 5,
+    Failed = 5,
 }

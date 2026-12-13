@@ -148,9 +148,39 @@ public static class LaunchCommandBuilder
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var host = string.IsNullOrWhiteSpace(settings.ApiHost) ? "127.0.0.1" : settings.ApiHost.Trim();
-        return $"http://{host}:{settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture)}/v1";
+        return $"http://{ResolveHost(settings)}:{settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture)}/v1";
     }
+
+    /// <summary>Builds the health-check URL used for API readiness detection.</summary>
+    public static string BuildHealthEndpoint(InferenceServerSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        return $"http://{ResolveHost(settings)}:{settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture)}/health";
+    }
+
+    /// <summary>
+    /// Builds environment variable overrides for the launched process, such as
+    /// LD_LIBRARY_PATH for backend vendor libraries. Secrets are never included.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string?> BuildEnvironment(InferenceServerSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var libraryPath = string.Join(
+            System.IO.Path.PathSeparator.ToString(),
+            settings.BackendLibraryDirectories.Where(directory => !string.IsNullOrWhiteSpace(directory)));
+
+        return libraryPath.Length == 0
+            ? EmptyEnvironment
+            : new Dictionary<string, string?> { ["LD_LIBRARY_PATH"] = libraryPath };
+    }
+
+    private static readonly IReadOnlyDictionary<string, string?> EmptyEnvironment =
+        new Dictionary<string, string?>();
+
+    private static string ResolveHost(InferenceServerSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.ApiHost) ? "127.0.0.1" : settings.ApiHost.Trim();
 
     private static string QuoteIfNecessary(string value) =>
         value.Contains(' ') || value.Length == 0 ? "\"" + value + "\"" : value;

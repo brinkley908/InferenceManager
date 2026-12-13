@@ -23,7 +23,7 @@ public static class MetricFormat
         ServerState.Starting => "Starting…",
         ServerState.Running => "Running",
         ServerState.Stopping => "Stopping…",
-        ServerState.Error => "Error",
+        ServerState.Failed => "Failed",
         _ => NotAvailable,
     };
 

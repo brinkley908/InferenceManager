@@ -29,10 +29,20 @@ public sealed partial class DashboardViewModel : ViewModelBase
         nameof(ActiveSlotsText))]
     private ServerStatusSnapshot _snapshot = ServerStatusSnapshot.Empty;
 
-    /// <summary>
-    /// Process management is not implemented yet, so server control is disabled.
-    /// </summary>
-    public bool CanManageServer => false;
+    private readonly InferenceServerController? _controller;
+
+    /// <summary>Server control is disabled until a controller is supplied.</summary>
+    public bool CanManageServer => _controller is not null;
+
+    public DashboardViewModel()
+    {
+    }
+
+    public DashboardViewModel(InferenceServerController controller)
+    {
+        _controller = controller ?? throw new ArgumentNullException(nameof(controller));
+        _controller.StateChanged += OnControllerStateChanged;
+    }
 
     public bool IsRunning => Snapshot.State == ServerState.Running;
 
@@ -79,24 +89,39 @@ public sealed partial class DashboardViewModel : ViewModelBase
     public string ActiveSlotsText => MetricFormat.FormatSlotPair(Snapshot.ActiveSlots, Snapshot.TotalSlots);
 
     [RelayCommand(CanExecute = nameof(CanManageServerEnabled))]
-    private void Start()
+    private async Task Start()
     {
-        // Inference process management will be implemented in a later phase.
+        if (_controller is not null)
+        {
+            await _controller.StartAsync();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanManageServerEnabled))]
-    private void Stop()
+    private async Task Stop()
     {
-        // Inference process management will be implemented in a later phase.
+        if (_controller is not null)
+        {
+            await _controller.StopAsync();
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanManageServerEnabled))]
-    private void Restart()
+    private async Task Restart()
     {
-        // Inference process management will be implemented in a later phase.
+        if (_controller is not null)
+        {
+            await _controller.RestartAsync();
+        }
     }
 
     private bool CanManageServerEnabled() => CanManageServer;
+
+    private void OnControllerStateChanged(ServerState state)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            Snapshot = Snapshot with { State = state });
+    }
 
     private static double? RatioPercent(long? used, long? capacity) => RatioPercentInternal(
         used.HasValue ? used.Value : null, capacity.HasValue ? capacity.Value : null);

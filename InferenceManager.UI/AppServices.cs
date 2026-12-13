@@ -17,9 +17,13 @@ public sealed class AppServices
     {
         SettingsStore = settingsStore;
         Settings = settingsStore.Load();
+        ServerController = InferenceRuntimeFactory.CreateController(Settings);
     }
 
     public SettingsStore SettingsStore { get; }
 
     public InferenceServerSettings Settings { get; }
+
+    /// <summary>Owns the managed inference server lifecycle for this platform.</summary>
+    public InferenceServerController ServerController { get; }
 }
