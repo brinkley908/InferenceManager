@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+			 xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+			 mc:Ignorable="d"
+			 x:Class="InferenceManager.UI.Controls.MetricCard"
+			 x:Name="cardRoot">
+
+	<Border Classes="card" MinWidth="240">
+		<StackPanel Spacing="6">
+			<TextBlock Text="{Binding #cardRoot.Title}"
+					   Classes="muted"
+					   FontSize="13" />
+			<TextBlock Text="{Binding #cardRoot.Value}"
+					   FontSize="26"
+					   FontWeight="SemiBold"
+					   TextTrimming="CharacterEllipsis" />
+			<TextBlock Text="{Binding #cardRoot.Detail}"
+					   Classes="muted"
+					   FontSize="12" />
+			<ProgressBar Maximum="100"
+						 Value="{Binding #cardRoot.Progress}"
+						 Height="6"
+						 IsVisible="{Binding #cardRoot.HasProgress}" />
+		</StackPanel>
+	</Border>
+
+</UserControl>

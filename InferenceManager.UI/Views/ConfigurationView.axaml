@@ -1,0 +1,109 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 x:Class="InferenceManager.UI.Views.ConfigurationView"
+			 x:DataType="vm:ConfigurationViewModel">
+
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+			<TextBlock Classes="sectionTitle" Text="Configuration" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="Standalone llama.cpp server settings. The generated launch command below previews how the server would be started; the API key is always redacted." />
+
+			<!-- Paths -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Paths" FontWeight="SemiBold" />
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="llama-server executable" Margin="0,4,16,4" />
+						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding LlamaServerPath}" PlaceholderText="Path to the existing llama-server executable" Margin="0,4" />
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Backend library directories" Margin="0,4,16,4" />
+						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BackendLibraryDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Model search directories" Margin="0,4,16,4" />
+						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ModelSearchDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
+					</Grid>
+				</StackPanel>
+			</Border>
+
+			<!-- Network -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Network" FontWeight="SemiBold" />
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API listening address" Margin="0,4,16,4" />
+						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ApiHost}" PlaceholderText="e.g. 127.0.0.1" Margin="0,4" />
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API port" Margin="0,4,16,4" />
+						<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ApiPort}" Minimum="1" Maximum="65535" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
+					</Grid>
+				</StackPanel>
+			</Border>
+
+			<!-- Inference settings -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Inference settings" FontWeight="SemiBold" />
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Context length (tokens)" Margin="0,4,16,4" />
+						<NumericUpDown Grid.Row="0" Grid.Column="1" Value="{Binding ContextSize}" Minimum="0" Increment="1024" Margin="0,4" HorizontalAlignment="Stretch" />
+
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Parallel inference slots" Margin="0,4,16,4" />
+						<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ParallelSlots}" Minimum="0" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
+
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="GPU selection" Margin="0,4,16,4" />
+						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding GpuDevices}" PlaceholderText="Comma-separated, e.g. CUDA0,CUDA1" Margin="0,4" />
+
+						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Split mode" Margin="0,4,16,4" />
+						<TextBox Grid.Row="3" Grid.Column="1" Text="{Binding SplitMode}" PlaceholderText="e.g. layer (empty = backend default)" Margin="0,4" />
+
+						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Automatic GPU fitting" Margin="0,4,16,4" />
+						<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding AutoFit}" Margin="0,4" VerticalAlignment="Center" />
+
+						<TextBlock Grid.Row="5" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Flash attention" Margin="0,4,16,4" />
+						<CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding FlashAttention}" Margin="0,4" VerticalAlignment="Center" />
+
+						<TextBlock Grid.Row="6" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Unified KV cache" Margin="0,4,16,4" />
+						<StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,4">
+							<CheckBox IsChecked="{Binding KvUnified}" VerticalAlignment="Center" />
+							<TextBlock Classes="muted" VerticalAlignment="Center" Text="Per-slot context limit" Margin="16,0,4,0" />
+							<NumericUpDown Value="{Binding KvUnifiedPerSlotContext}" Minimum="0" Increment="1024" Width="180" />
+						</StackPanel>
+					</Grid>
+
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="K cache quantisation" Margin="0,4,16,4" />
+						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding KCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="V cache quantisation" Margin="0,4,16,4" />
+						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding VCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API key" Margin="0,4,16,4" />
+						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ApiKey, Mode=TwoWay}" RevealPassword="False" PasswordChar="●" PlaceholderText="Redacted from all previews and logs" Margin="0,4" />
+					</Grid>
+				</StackPanel>
+			</Border>
+
+			<!-- Generated launch command -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Generated launch command (secrets redacted)" FontWeight="SemiBold" />
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="OpenAI-compatible endpoint" Margin="0,4,16,4" />
+						<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding EndpointPreview}" Margin="0,4,0,4" />
+					</Grid>
+					<TextBox Text="{Binding LaunchCommandPreview, Mode=OneWay}"
+							 IsReadOnly="True"
+							 AcceptsReturn="True"
+							 TextWrapping="Wrap"
+							 MinHeight="160"
+							 FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+							 Background="#FF1A1D24" />
+					<TextBlock Text="{Binding ValidationSummary}" TextWrapping="Wrap" />
+					<StackPanel Orientation="Horizontal" Spacing="12">
+						<Button Classes="accent" Content="Save settings" Command="{Binding SaveCommand}" />
+						<TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding StatusText}" />
+					</StackPanel>
+				</StackPanel>
+			</Border>
+		</StackPanel>
+	</ScrollViewer>
+
+</UserControl>

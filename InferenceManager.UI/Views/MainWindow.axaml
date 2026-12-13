@@ -3,20 +3,42 @@
         xmlns:vm="using:InferenceManager.UI.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        mc:Ignorable="d" d:DesignWidth="1180" d:DesignHeight="760"
         x:Class="InferenceManager.UI.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
-        Title="InferenceManager.UI">
+        Title="Inference Manager"
+        Width="1180"
+        Height="760"
+        MinWidth="860"
+        MinHeight="540"
+        WindowStartupLocation="CenterScreen">
 
-    <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-             to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainViewModel />
-    </Design.DataContext>
+    <Grid ColumnDefinitions="230,*">
 
-    <TextBox Text="{Binding Greeting}"
-             HorizontalAlignment="Center"
-             VerticalAlignment="Center" />
+        <!-- Navigation rail -->
+        <ListBox Grid.Column="0"
+                 ItemsSource="{Binding Sections}"
+                 SelectedItem="{Binding SelectedSection, Mode=TwoWay}"
+                 Margin="8,16,0,16"
+                 FontSize="14">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:NavigationItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="8,10">
+                        <TextBlock Text="{Binding Glyph}" FontSize="16" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- Current section content -->
+        <ContentControl Grid.Column="1"
+                        Content="{Binding CurrentSection}"
+                        Margin="8,16,16,16"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch" />
+
+    </Grid>
 
 </Window>

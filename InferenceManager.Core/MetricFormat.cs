@@ -1,0 +1,101 @@
+using System.Globalization;
+
+namespace InferenceManager.Core;
+
+/// <summary>
+/// Culture-invariant formatting helpers for dashboard metrics.
+/// Null values represent measurements that are not yet available and are
+/// rendered as a placeholder rather than a fabricated number.
+/// </summary>
+public static class MetricFormat
+{
+    public const string NotAvailable = "—";
+
+    private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    public static string OrNotAvailable(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? NotAvailable : value;
+
+    public static string FormatState(ServerState state) => state switch
+    {
+        ServerState.Unknown => NotAvailable,
+        ServerState.Stopped => "Stopped",
+        ServerState.Starting => "Starting…",
+        ServerState.Running => "Running",
+        ServerState.Stopping => "Stopping…",
+        ServerState.Error => "Error",
+        _ => NotAvailable,
+    };
+
+    public static string FormatPercent(double? value) =>
+        value.HasValue ? value.Value.ToString("0.#", Invariant) + " %" : NotAvailable;
+
+    public static string FormatMegabytes(double? megabytes)
+    {
+        if (!megabytes.HasValue)
+        {
+            return NotAvailable;
+        }
+
+        var mb = megabytes.Value;
+        return mb >= 1024.0
+            ? (mb / 1024.0).ToString("0.#", Invariant) + " GB"
+            : mb.ToString("0", Invariant) + " MB";
+    }
+
+    public static string FormatMemoryPair(double? usedMegabytes, double? totalMegabytes)
+    {
+        if (!usedMegabytes.HasValue && !totalMegabytes.HasValue)
+        {
+            return NotAvailable;
+        }
+
+        if (usedMegabytes.HasValue && totalMegabytes.HasValue)
+        {
+            return FormatMegabytes(usedMegabytes) + " / " + FormatMegabytes(totalMegabytes);
+        }
+
+        return usedMegabytes.HasValue
+            ? FormatMegabytes(usedMegabytes) + " / " + NotAvailable
+            : NotAvailable + " / " + FormatMegabytes(totalMegabytes);
+    }
+
+    public static string FormatRate(double? tokensPerSecond) =>
+        tokensPerSecond.HasValue
+            ? tokensPerSecond.Value.ToString("0.#", Invariant) + " tok/s"
+            : NotAvailable;
+
+    public static string FormatTokenPair(long? used, long? capacity)
+    {
+        if (!used.HasValue && !capacity.HasValue)
+        {
+            return NotAvailable;
+        }
+
+        if (used.HasValue && capacity.HasValue && capacity.Value > 0)
+        {
+            return used.Value.ToString("N0", Invariant) + " / " + capacity.Value.ToString("N0", Invariant) + " tokens";
+        }
+
+        return used.HasValue
+            ? used.Value.ToString("N0", Invariant) + " tokens"
+            : NotAvailable;
+    }
+
+    public static string FormatSlotPair(int? active, int? total)
+    {
+        if (!active.HasValue && !total.HasValue)
+        {
+            return NotAvailable;
+        }
+
+        if (active.HasValue && total.HasValue)
+        {
+            return active.Value.ToString("N0", Invariant) + " / " + total.Value.ToString("N0", Invariant);
+        }
+
+        return active.HasValue
+            ? active.Value.ToString("N0", Invariant) + " active"
+            : NotAvailable;
+    }
+}

@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 xmlns:controls="using:InferenceManager.UI.Controls"
+			 x:Class="InferenceManager.UI.Views.DashboardView"
+			 x:DataType="vm:DashboardViewModel">
+
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16">
+			<TextBlock Classes="sectionTitle" Text="Dashboard" />
+
+			<!-- Server status and control -->
+			<Border Classes="card">
+				<Grid ColumnDefinitions="*,Auto">
+					<Grid Grid.Column="0"
+						  ColumnDefinitions="Auto,*"
+						  RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+						  VerticalAlignment="Center">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Server status" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ServerStatusText}" FontWeight="SemiBold" Margin="0,4,0,4" />
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="API endpoint" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ApiEndpointText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Selected model" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedModelText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="Selected backend" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedBackendText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="Active GPU driver" Margin="0,4,24,4" />
+						<TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ActiveDriverText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+					</Grid>
+
+					<StackPanel Grid.Column="1"
+								Orientation="Horizontal"
+								Spacing="8"
+								VerticalAlignment="Center"
+								Margin="24,0,0,0">
+						<Button Classes="accent"
+								Content="Start"
+								Command="{Binding StartCommand}"
+								ToolTip.Tip="Inference process management is not implemented yet." />
+						<Button Content="Stop"
+								Command="{Binding StopCommand}"
+								ToolTip.Tip="Inference process management is not implemented yet." />
+						<Button Content="Restart"
+								Command="{Binding RestartCommand}"
+								ToolTip.Tip="Inference process management is not implemented yet." />
+					</StackPanel>
+				</Grid>
+			</Border>
+
+			<!-- Live metrics -->
+			<WrapPanel>
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="GPU utilisation"
+									  Value="{Binding GpuUtilizationValue}"
+									  Progress="{Binding GpuUtilizationProgress}" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="GPU memory"
+									  Value="{Binding GpuMemoryValue}"
+									  Progress="{Binding GpuMemoryProgress}"
+									  Detail="Used / total" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="System memory"
+									  Value="{Binding SystemMemoryValue}"
+									  Progress="{Binding SystemMemoryProgress}"
+									  Detail="Used / total" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="CPU utilisation"
+									  Value="{Binding CpuUtilizationValue}"
+									  Progress="{Binding CpuUtilizationProgress}" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Generation throughput"
+									  Value="{Binding GenerationThroughputText}"
+									  Detail="tokens per second" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Prompt processing"
+									  Value="{Binding PromptThroughputText}"
+									  Detail="tokens per second" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Context utilisation"
+									  Value="{Binding ContextUtilizationText}"
+									  Progress="{Binding ContextUtilizationProgress}" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Active inference slots"
+									  Value="{Binding ActiveSlotsText}"
+									  Detail="active / configured" />
+			</WrapPanel>
+		</StackPanel>
+	</ScrollViewer>
+
+</UserControl>

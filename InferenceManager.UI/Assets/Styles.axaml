@@ -1,0 +1,30 @@
+<Styles xmlns="https://github.com/avaloniaui"
+		xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+	<!-- Shared dark-theme surface styles used by cards and placeholder panels. -->
+
+	<Style Selector="Border.card">
+		<Setter Property="Background" Value="#FF20242E" />
+		<Setter Property="BorderBrush" Value="#FF31363F" />
+		<Setter Property="BorderThickness" Value="1" />
+		<Setter Property="CornerRadius" Value="8" />
+		<Setter Property="Padding" Value="16" />
+	</Style>
+
+	<Style Selector="TextBlock.muted">
+		<Setter Property="Opacity" Value="0.65" />
+	</Style>
+
+	<Style Selector="TextBlock.sectionTitle">
+		<Setter Property="FontSize" Value="24" />
+		<Setter Property="FontWeight" Value="SemiBold" />
+	</Style>
+
+	<Style Selector="Button.accent">
+		<Setter Property="Background" Value="#FF2E6FDB" />
+		<Setter Property="Foreground" Value="White" />
+		<Setter Property="BorderBrush" Value="#FF2E6FDB" />
+		<Setter Property="Padding" Value="16,8" />
+	</Style>
+
+</Styles>

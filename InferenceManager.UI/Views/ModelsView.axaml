@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 x:Class="InferenceManager.UI.Views.ModelsView"
+			 x:DataType="vm:ModelsViewModel">
+
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+			<TextBlock Classes="sectionTitle" Text="Models" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="Existing GGUF model files are discovered from the configured directories. Models are never downloaded or copied by this application." />
+
+			<!-- Discovery sources -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Model search directories" FontWeight="SemiBold" />
+					<TextBox Text="{Binding SearchDirectoriesText}"
+							 AcceptsReturn="True"
+							 TextWrapping="Wrap"
+							 Height="88"
+							 PlaceholderText="One directory per line" />
+					<StackPanel Orientation="Horizontal" Spacing="12">
+						<CheckBox IsChecked="{Binding UseMockModels}" VerticalAlignment="Center"
+								  ToolTip.Tip="Use the built-in mock catalogue instead of scanning the file system (Windows development)." />
+						<Button Classes="accent" Content="Discover models" Command="{Binding DiscoverModelsCommand}" />
+					</StackPanel>
+					<TextBlock Classes="muted" Text="{Binding SelectionStatusText}" TextWrapping="Wrap" />
+				</StackPanel>
+			</Border>
+
+			<!-- Discovered models -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Discovered models" FontWeight="SemiBold" />
+					<ListBox ItemsSource="{Binding DiscoveredModels}"
+							 SelectedItem="{Binding SelectedModel}"
+							 MinHeight="240">
+						<ListBox.ItemTemplate>
+							<DataTemplate>
+								<StackPanel Spacing="2">
+									<TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
+									<TextBlock Classes="muted" TextWrapping="Wrap">
+										<Run Text="{Binding SizeText}" />
+										<Run Text=" · " />
+										<Run Text="{Binding Quantisation}" />
+										<Run Text=" · " />
+										<Run Text="{Binding FilePath}" />
+									</TextBlock>
+								</StackPanel>
+							</DataTemplate>
+						</ListBox.ItemTemplate>
+					</ListBox>
+					<StackPanel Orientation="Horizontal" Spacing="12">
+						<Button Content="Use selected model" Command="{Binding UseSelectedModelCommand}"
+								ToolTip.Tip="Sets the selected GGUF file as the model used by the generated launch command." />
+					</StackPanel>
+				</StackPanel>
+			</Border>
+		</StackPanel>
+	</ScrollViewer>
+
+</UserControl>

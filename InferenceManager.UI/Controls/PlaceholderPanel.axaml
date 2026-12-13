@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 xmlns:controls="using:InferenceManager.UI.Controls"
+			 x:Class="InferenceManager.UI.Controls.PlaceholderPanel"
+			 x:DataType="vm:SectionViewModel">
+
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16" MaxWidth="860" HorizontalAlignment="Stretch">
+			<TextBlock Classes="sectionTitle"
+					   Text="{Binding Title}" />
+			<TextBlock Classes="muted"
+					   Text="{Binding Description}"
+					   TextWrapping="Wrap" />
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Planned for this section"
+							   FontWeight="SemiBold" />
+					<ItemsControl ItemsSource="{Binding PlannedFeatures}">
+						<ItemsControl.ItemTemplate>
+							<DataTemplate>
+								<TextBlock TextWrapping="Wrap">
+									<Run Text="• " />
+									<Run Text="{Binding}" />
+								</TextBlock>
+							</DataTemplate>
+						</ItemsControl.ItemTemplate>
+					</ItemsControl>
+				</StackPanel>
+			</Border>
+		</StackPanel>
+	</ScrollViewer>
+
+</UserControl>

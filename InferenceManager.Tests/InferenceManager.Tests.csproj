@@ -18,4 +18,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\InferenceManager.Core\InferenceManager.Core.csproj" />
+  </ItemGroup>
+
 </Project>
