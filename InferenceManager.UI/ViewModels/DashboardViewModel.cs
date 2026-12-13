@@ -98,7 +98,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _controller is null
             ? "Not available"
             : _controller.IsSimulated
-                ? "SIMULATED - no real inference server is running; all metrics are placeholders"
+                ? "SIMULATED - inference operation is simulated; hardware measurements are real"
                 : "Live - managed process";
 
     /// <summary>Most recent error reported by the managed server, if any.</summary>

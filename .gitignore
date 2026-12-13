@@ -187,6 +187,9 @@ DocProject/Help/html
 # Click-Once directory
 publish/
 
+# Cross-published Linux deployment output
+/publish/linux-x64/
+
 # Publish Web Output
 *.[Pp]ublish.xml
 *.azurePubxml
