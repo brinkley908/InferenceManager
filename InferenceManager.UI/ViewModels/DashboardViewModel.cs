@@ -36,7 +36,9 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     private readonly InferenceServerController? _controller;
     private readonly Action<Action> _uiPost;
+    private readonly HardwareMonitorService? _hardwareMonitor;
     private string? _failureReason;
+    private HardwareSnapshot? _hardwareSnapshot;
 
     /// <summary>Server control is disabled until a controller is supplied.</summary>
     public bool CanManageServer => _controller is not null;
@@ -47,7 +49,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     }
 
     public DashboardViewModel(InferenceServerController controller)
-        : this(controller, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action))
+        : this(controller, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action), null)
     {
     }
 
@@ -55,10 +57,21 @@ public sealed partial class DashboardViewModel : ViewModelBase
     /// Creates the dashboard for a controller, using an injectable UI-thread
     /// dispatcher so view-model logic can be exercised without a GUI.
     /// </summary>
-    public DashboardViewModel(InferenceServerController controller, Action<Action> uiPost)
+    /// <param name="hardwareMonitor">
+    /// Optional real hardware monitor. When supplied, the system-wide metric
+    /// cards (CPU, system memory, GPU) show live measurements taken from the
+    /// host, independent of the inference server lifecycle.
+    /// </param>
+    public DashboardViewModel(InferenceServerController controller, Action<Action> uiPost, HardwareMonitorService? hardwareMonitor = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
+        _hardwareMonitor = hardwareMonitor;
+        _hardwareSnapshot = hardwareMonitor?.Latest;
+        if (_hardwareMonitor is not null)
+        {
+            _hardwareMonitor.Sampled += OnHardwareSampled;
+        }
         _controller.StateChanged += OnControllerStateChanged;
         _controller.LogLineReceived += OnControllerLogLine;
     }
@@ -101,25 +114,86 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     public string ApiEndpointText => MetricFormat.OrNotAvailable(Snapshot.ApiEndpoint);
 
-    public string GpuUtilizationValue => MetricFormat.FormatPercent(Snapshot.GpuUtilizationPercent);
+    /// <summary>Real host hardware telemetry behind the system-wide cards, or null before the first sample.</summary>
+    public HardwareSnapshot? HardwareSnapshot => _hardwareSnapshot;
 
-    public double? GpuUtilizationProgress => Snapshot.GpuUtilizationPercent;
+    /// <summary>
+    /// Average live GPU utilisation across all detected NVIDIA GPUs, from real
+    /// measurements. Null when no GPU sample is available.
+    /// </summary>
+    private double? AggregateGpuUtilizationPercent
+    {
+        get
+        {
+            var samples = _hardwareSnapshot?.Gpus;
+            if (samples is null || samples.Count == 0)
+            {
+                return null;
+            }
+
+            double sum = 0;
+            int count = 0;
+            foreach (var sample in samples)
+            {
+                if (sample.UtilizationPercent.HasValue)
+                {
+                    sum += sample.UtilizationPercent.Value;
+                    count++;
+                }
+            }
+
+            return count > 0 ? sum / count : null;
+        }
+    }
+
+    private long? AggregateGpuMemory(long? used, long? total, bool useUsed)
+    {
+        var samples = _hardwareSnapshot?.Gpus;
+        if (samples is null || samples.Count == 0)
+        {
+            return null;
+        }
+
+        long sum = 0;
+        bool any = false;
+        foreach (var sample in samples)
+        {
+            long? value = useUsed ? sample.MemoryUsedBytes : sample.MemoryTotalBytes;
+            if (value.HasValue)
+            {
+                sum += value.Value;
+                any = true;
+            }
+        }
+
+        return any ? sum : null;
+    }
+
+    public string GpuUtilizationValue =>
+        MetricFormat.FormatPercent(AggregateGpuUtilizationPercent ?? Snapshot.GpuUtilizationPercent);
+
+    public double? GpuUtilizationProgress =>
+        AggregateGpuUtilizationPercent ?? Snapshot.GpuUtilizationPercent;
 
     public string GpuMemoryValue =>
-        MetricFormat.FormatMemoryPair(Snapshot.GpuMemoryUsedMegabytes, Snapshot.GpuMemoryTotalMegabytes);
+        MetricFormat.FormatBytesPair(
+            AggregateGpuMemory(null, null, true), AggregateGpuMemory(null, null, false));
 
     public double? GpuMemoryProgress => RatioPercent(
-        Snapshot.GpuMemoryUsedMegabytes, Snapshot.GpuMemoryTotalMegabytes);
+        AggregateGpuMemory(null, null, true), AggregateGpuMemory(null, null, false));
 
     public string SystemMemoryValue =>
-        MetricFormat.FormatMemoryPair(Snapshot.SystemMemoryUsedMegabytes, Snapshot.SystemMemoryTotalMegabytes);
+        MetricFormat.FormatBytesPair(
+            _hardwareSnapshot?.SystemMemoryUsedBytes, _hardwareSnapshot?.SystemMemoryTotalBytes);
 
     public double? SystemMemoryProgress => RatioPercent(
-        Snapshot.SystemMemoryUsedMegabytes, Snapshot.SystemMemoryTotalMegabytes);
+        _hardwareSnapshot?.SystemMemoryUsedBytes, _hardwareSnapshot?.SystemMemoryTotalBytes);
 
-    public string CpuUtilizationValue => MetricFormat.FormatPercent(Snapshot.CpuUtilizationPercent);
+    public string CpuUtilizationValue =>
+        MetricFormat.FormatPercent(_hardwareSnapshot?.CpuUtilizationPercent ?? Snapshot.CpuUtilizationPercent);
 
-    public double? CpuUtilizationProgress => Snapshot.CpuUtilizationPercent;
+    public double? CpuUtilizationProgress =>
+        _hardwareSnapshot?.CpuUtilizationPercent ?? Snapshot.CpuUtilizationPercent;
 
     public string GenerationThroughputText => MetricFormat.FormatRate(Snapshot.GenerationTokensPerSecond);
 
@@ -158,6 +232,23 @@ public sealed partial class DashboardViewModel : ViewModelBase
         {
             await _controller.RestartAsync();
         }
+    }
+
+    private void OnHardwareSampled(HardwareSnapshot snapshot)
+    {
+        _uiPost(() =>
+        {
+            _hardwareSnapshot = snapshot;
+            OnPropertyChanged(nameof(HardwareSnapshot));
+            OnPropertyChanged(nameof(GpuUtilizationValue));
+            OnPropertyChanged(nameof(GpuUtilizationProgress));
+            OnPropertyChanged(nameof(GpuMemoryValue));
+            OnPropertyChanged(nameof(GpuMemoryProgress));
+            OnPropertyChanged(nameof(SystemMemoryValue));
+            OnPropertyChanged(nameof(SystemMemoryProgress));
+            OnPropertyChanged(nameof(CpuUtilizationValue));
+            OnPropertyChanged(nameof(CpuUtilizationProgress));
+        });
     }
 
     private void OnControllerStateChanged(ServerState state)

@@ -1,8 +1,110 @@
 <UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
 			 xmlns:controls="using:InferenceManager.UI.Controls"
-			 x:Class="InferenceManager.UI.Views.MonitoringView">
+			 x:Class="InferenceManager.UI.Views.MonitoringView"
+			 x:DataType="vm:MonitoringViewModel">
 
-	<controls:PlaceholderPanel />
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16">
+			<TextBlock Classes="sectionTitle" Text="Monitoring" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="{Binding MonitoringStatusText}" />
+
+			<!-- Discovered host hardware (static discovery) -->
+			<TextBlock Classes="sectionTitle" Text="Host hardware" FontSize="16" />
+			<Border Classes="card">
+				<Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,4">
+					<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Hostname" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding HostnameText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+					<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="Operating system" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding OperatingSystemText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+					<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="CPU" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding CpuModelText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+					<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="Logical processors" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding ProcessorCountText}" Margin="0,4,0,4" />
+					<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="System memory" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding InventoryMemoryText}" Margin="0,4,0,4" />
+					<TextBlock Grid.Row="5" Grid.Column="0" Classes="muted" Text="NVIDIA GPUs detected" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding GpuCountText}" Margin="0,4,0,4" />
+					<TextBlock Grid.Row="6" Grid.Column="0" Classes="muted" Text="NVIDIA kernel driver" Margin="0,4,24,4" />
+					<TextBlock Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding DriverText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+				</Grid>
+			</Border>
+
+			<!-- System-wide live hardware utilisation (real measurements) -->
+			<TextBlock Classes="sectionTitle" Text="System-wide live hardware" FontSize="16" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="These figures describe the whole host and are real measurements taken from the operating system. They are not attributable to the inference process." />
+			<WrapPanel>
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="CPU utilisation"
+									  Value="{Binding CpuUtilizationValue}"
+									  Progress="{Binding CpuUtilizationProgress}"
+									  Detail="system-wide" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="System memory"
+									  Value="{Binding SystemMemoryValue}"
+									  Progress="{Binding SystemMemoryProgress}"
+									  Detail="used / total" />
+			</WrapPanel>
+
+			<!-- Per-GPU live measurements -->
+			<TextBlock Classes="sectionTitle" Text="NVIDIA GPUs" FontSize="16" />
+			<ItemsControl ItemsSource="{Binding Gpus}">
+				<ItemsControl.ItemsPanel>
+					<ItemsPanelTemplate>
+						<WrapPanel />
+					</ItemsPanelTemplate>
+				</ItemsControl.ItemsPanel>
+				<ItemsControl.ItemTemplate>
+					<DataTemplate x:DataType="vm:GpuCardModel">
+						<Border Classes="card" MinWidth="280" Margin="0,0,16,16" Padding="16">
+							<StackPanel Spacing="6">
+								<TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+								<TextBlock Text="{Binding Identity}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
+								<Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,8,0,0">
+									<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Utilisation" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Utilization}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="Memory" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Memory}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Temperature" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Temperature}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="Power" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Power}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="Fan" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Fan}" Margin="0,4,0,4" />
+								</Grid>
+								<ProgressBar Maximum="100" Value="{Binding UtilizationProgress}" Height="6"
+											 IsVisible="{Binding HasUtilization}" />
+								<ProgressBar Maximum="100" Value="{Binding MemoryProgress}" Height="6"
+											 IsVisible="{Binding HasMemory}" />
+							</StackPanel>
+						</Border>
+					</DataTemplate>
+				</ItemsControl.ItemTemplate>
+			</ItemsControl>
+
+			<!-- Inference-process attribution: still placeholders -->
+			<TextBlock Classes="sectionTitle" Text="Inference process" FontSize="16" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="Metrics attributable specifically to the managed inference process remain placeholders until inference instrumentation is implemented. On this platform the Windows inference process lifecycle is simulated; all hardware figures above are real." />
+			<WrapPanel>
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Generation throughput"
+									  Value="—"
+									  Detail="inference process — not yet instrumented" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Prompt processing"
+									  Value="—"
+									  Detail="inference process — not yet instrumented" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Active inference slots"
+									  Value="—"
+									  Detail="inference process — not yet instrumented" />
+			</WrapPanel>
+		</StackPanel>
+	</ScrollViewer>
 
 </UserControl>

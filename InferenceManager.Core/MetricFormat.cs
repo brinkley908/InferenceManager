@@ -60,6 +60,35 @@ public static class MetricFormat
             : NotAvailable + " / " + FormatMegabytes(totalMegabytes);
     }
 
+    public static string FormatBytes(long? bytes) =>
+        bytes.HasValue ? FormatMegabytes(bytes.Value / (1024.0 * 1024.0)) : NotAvailable;
+
+    public static string FormatBytesPair(long? usedBytes, long? totalBytes)
+    {
+        if (!usedBytes.HasValue && !totalBytes.HasValue)
+        {
+            return NotAvailable;
+        }
+
+        if (usedBytes.HasValue && totalBytes.HasValue)
+        {
+            return FormatBytes(usedBytes) + " / " + FormatBytes(totalBytes);
+        }
+
+        return usedBytes.HasValue
+            ? FormatBytes(usedBytes) + " / " + NotAvailable
+            : NotAvailable + " / " + FormatBytes(totalBytes);
+    }
+
+    public static string FormatTemperature(double? celsius) =>
+        celsius.HasValue ? celsius.Value.ToString("0.#", Invariant) + " °C" : NotAvailable;
+
+    public static string FormatPower(double? watts) =>
+        watts.HasValue ? watts.Value.ToString("0.#", Invariant) + " W" : NotAvailable;
+
+    public static string FormatFanSpeed(double? percent) =>
+        percent.HasValue ? percent.Value.ToString("0.#", Invariant) + " %" : NotAvailable;
+
     public static string FormatRate(double? tokensPerSecond) =>
         tokensPerSecond.HasValue
             ? tokensPerSecond.Value.ToString("0.#", Invariant) + " tok/s"
