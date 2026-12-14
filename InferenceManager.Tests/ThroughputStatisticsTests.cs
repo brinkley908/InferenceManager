@@ -120,6 +120,60 @@ public sealed class ThroughputStatisticsAccumulatorTests
         Assert.Equal(1d, statistics.MinimumTokensPerSecond!.Value, 3);
         Assert.Equal(10_000d, statistics.MaximumTokensPerSecond!.Value, 3);
     }
+
+    [Fact]
+    public void LiveSamplesPopulateExtremaAndAverageBeforeCompletionAndReconcileWithExactTiming()
+    {
+        var accumulator = new ThroughputStatisticsAccumulator();
+
+        // Corrected methodology: Min/Max are historical running extrema over
+        // every valid incremental measurement since the reset — each live
+        // incremental delta contributes its own rate, so Min never increases and
+        // Max never decreases during continuous sampling.
+        accumulator.RecordLiveEstimate(tokens: 200, durationSeconds: 5);   // 40 tok/s
+        accumulator.RecordLiveEstimate(tokens: 300, durationSeconds: 5);   // 60 tok/s
+
+        var live = accumulator.ToStatistics();
+        // Historical extrema are retained: Min = 40, Max = 60.
+        Assert.Equal(40d, live.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(60d, live.MaximumTokensPerSecond!.Value, 3);
+        // Token-weighted from incremental deltas: (200 + 300) / (5 + 5) = 50 tok/s.
+        Assert.Equal(50d, live.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(0, live.CompletedPhases);
+        Assert.Null(live.LastRequestTokensPerSecond);
+
+        // Invalid live estimates are excluded rather than fabricated.
+        accumulator.RecordLiveEstimate(tokens: 0, durationSeconds: 5);
+        accumulator.RecordLiveEstimate(tokens: 100, durationSeconds: 0);
+        accumulator.RecordLiveEstimate(tokens: double.NaN, durationSeconds: 5);
+
+        // The exact completed-phase timing supersedes this request's live
+        // estimates: (500 + 600 - 500) / (10 + 20 - 10) = 600 / 20 = 30 tok/s.
+        // The completed rate joins the extrema population but the historical live
+        // extrema are retained: Max stays at 60, Min becomes 30.
+        accumulator.RecordCompletedPhase(
+            tokens: 600,
+            durationSeconds: 20,
+            liveEstimateTokens: 500,
+            liveEstimateDurationSeconds: 10);
+
+        var completed = accumulator.ToStatistics();
+        Assert.Equal(30d, completed.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, completed.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(60d, completed.MaximumTokensPerSecond!.Value, 3);
+        Assert.Equal(600, completed.TotalTokens);
+        Assert.Equal(20d, completed.TotalDurationSeconds, 3);
+        Assert.Equal(1, completed.CompletedPhases);
+        Assert.Equal(30d, completed.LastRequestTokensPerSecond!.Value, 3);
+
+        // A reset clears the live-populated extrema and average as well.
+        accumulator.Reset();
+        var reset = accumulator.ToStatistics();
+        Assert.Null(reset.MinimumTokensPerSecond);
+        Assert.Null(reset.MaximumTokensPerSecond);
+        Assert.Null(reset.AverageTokensPerSecond);
+        Assert.Null(reset.LastRequestTokensPerSecond);
+    }
 }
 
 /// <summary>
@@ -408,5 +462,264 @@ public sealed class LlamaCppThroughputStatisticsTests
         public void Dispose()
         {
         }
+    }
+}
+
+/// <summary>
+/// Regression tests for live throughput statistics: Min, Max and Avg must
+/// populate while a request is still running, the average must be computed from
+/// incremental token and timing differences, final timings must not
+/// double-count live samples, Last must only change on completion, and resets
+/// during active generation must establish a new measurement baseline.
+/// </summary>
+public sealed class LiveThroughputStatisticsTests
+{
+    private static void Feed(LlamaCppTelemetrySource source, params string[] lines)
+    {
+        foreach (var line in lines)
+        {
+            source.ProcessLine(ServerLogStream.StandardOutput, line);
+        }
+    }
+
+    [Fact]
+    public void MinMaxAndAvgPopulateBeforeRequestCompletionWhileLastWaitsForIt()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        // A request in flight: cumulative generation measurements
+        // (n_gen, tg) arrive repeatedly. tg is the request's cumulative average
+        // rate, so the implied cumulative duration is n_gen / tg.
+        Feed(source,
+            "n_gen = 100, tg = 10.0 t/s, tg_3s = 10.0 t/s, task 5",
+            "n_gen = 300, tg = 20.0 t/s, tg_3s = 20.0 t/s, task 5",
+            "n_gen = 600, tg = 30.0 t/s, tg_3s = 30.0 t/s, task 5");
+
+        var statistics = source.Latest.GenerationStatistics;
+
+        // Requirement 1: Min, Max and Avg are populated before completion and
+        // describe the historical extrema of the incremental measurement
+        // population: the incremental deltas are 200 tok / 5 s (40 tok/s) and
+        // 300 tok / 5 s (60 tok/s), so Min = 40 and Max = 60 are retained while
+        // the request is still running. The old behaviour reported a single
+        // fluctuating live member rate, letting the displayed Max decrease.
+        Assert.Equal(40d, statistics.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(60d, statistics.MaximumTokensPerSecond!.Value, 3);
+        // Requirement 3: incremental differences of the cumulative
+        // measurements (implied duration = n_gen / tg): the deltas are
+        // 200 tok / 5 s and 300 tok / 5 s → 500 tokens / 10 s = 50 tok/s.
+        Assert.Equal(50d, statistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, statistics.CurrentTokensPerSecond!.Value, 3);
+        Assert.True(statistics.MinimumTokensPerSecond!.Value <= statistics.AverageTokensPerSecond!.Value);
+        Assert.True(statistics.AverageTokensPerSecond!.Value <= statistics.MaximumTokensPerSecond!.Value);
+
+        // Requirement 5: Last remains unchanged until request completion.
+        Assert.Null(statistics.LastRequestTokensPerSecond);
+        Assert.Equal(0, statistics.CompletedPhases);
+
+        // Requirement 4: the final timing supersedes the live estimates rather
+        // than adding to them: (600 - 500 + 600) / (10 - 10 + 20) = 30 tok/s.
+        Feed(source, "eval time = 20000.00 ms / 600 tokens (33.33 ms per token, 30.0 tokens per second), task 5");
+
+        statistics = source.Latest.GenerationStatistics;
+        Assert.Equal(30d, statistics.AverageTokensPerSecond!.Value, 3);
+        // After completion the completed rate joins the extrema population, but
+        // the historical live extrema are retained: Max stays at 60, Min becomes
+        // the completed rate (30).
+        Assert.Equal(30d, statistics.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(60d, statistics.MaximumTokensPerSecond!.Value, 3);
+        Assert.Equal(600, statistics.TotalTokens);
+        Assert.Equal(20d, statistics.TotalDurationSeconds, 3);
+        Assert.Equal(1, statistics.CompletedPhases);
+        Assert.Equal(30d, statistics.LastRequestTokensPerSecond!.Value, 3);
+    }
+
+    [Fact]
+    public void MinAndMaxTrackFluctuatingLiveThroughput()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        // The first cumulative measurement only establishes the per-slot
+        // baseline: there is no incremental measurement yet, so the extrema
+        // are unavailable rather than fabricated.
+        Feed(source, "n_gen = 100, tg = 50.0 t/s, tg_3s = 50.0 t/s, task 6");
+        Assert.Null(source.Latest.GenerationStatistics.MinimumTokensPerSecond);
+        Assert.Null(source.Latest.GenerationStatistics.MaximumTokensPerSecond);
+        Assert.Equal(50d, source.Latest.GenerationStatistics.CurrentTokensPerSecond!.Value, 3);
+
+        // The incremental rate of this interval is 100 tokens over 3 implied
+        // seconds (100/50 = 2 s → 200/40 = 5 s implied): delta 100 tok / 3 s
+        // = 33.333 tok/s, retained as both the current Min and Max.
+        Feed(source, "n_gen = 200, tg = 40.0 t/s, tg_3s = 40.0 t/s, task 6");
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.MinimumTokensPerSecond!.Value, 2);
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.MaximumTokensPerSecond!.Value, 2);
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value, 2);
+
+        // A slower interval adds a lower incremental measurement: 350/30 ≈
+        // 11.667 s implied → delta 150 tok / 6.667 s = 22.5 tok/s. The
+        // historical maximum is retained at 33.333 — Max must never decrease —
+        // while the average falls to 250 tok / 9.667 s ≈ 25.862 tok/s.
+        Feed(source, "n_gen = 350, tg = 30.0 t/s, tg_3s = 30.0 t/s, task 6");
+        Assert.Equal(22.5d, source.Latest.GenerationStatistics.MinimumTokensPerSecond!.Value, 2);
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.MaximumTokensPerSecond!.Value, 2);
+        Assert.Equal(25.862d, source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value, 2);
+
+        // A non-monotonic cumulative measurement (600 tokens at 60 t/s implies
+        // only 10 s, less than the previous 11.667 s) re-establishes the
+        // baseline instead of producing a fabricated negative delta; the
+        // statistics are retained unchanged.
+        Feed(source, "n_gen = 600, tg = 60.0 t/s, tg_3s = 60.0 t/s, task 6");
+        Assert.Equal(22.5d, source.Latest.GenerationStatistics.MinimumTokensPerSecond!.Value, 2);
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.MaximumTokensPerSecond!.Value, 2);
+
+        // A still slower interval adds 100 tok / 10 s = 10 tok/s: the historical
+        // minimum ratchets down to 10 while the historical maximum stays at
+        // 33.333; the average is 350 tok / 19.667 s ≈ 17.797 tok/s.
+        Feed(source, "n_gen = 700, tg = 35.0 t/s, tg_3s = 35.0 t/s, task 6");
+        Assert.Equal(10d, source.Latest.GenerationStatistics.MinimumTokensPerSecond!.Value, 2);
+        Assert.Equal(33.333d, source.Latest.GenerationStatistics.MaximumTokensPerSecond!.Value, 2);
+        Assert.Equal(17.797d, source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value, 2);
+        Assert.True(source.Latest.GenerationStatistics.MinimumTokensPerSecond!.Value
+            <= source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value);
+        Assert.True(source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value
+            <= source.Latest.GenerationStatistics.MaximumTokensPerSecond!.Value);
+    }
+
+    [Fact]
+    public void PromptProcessingAverageUsesIncrementalTokenAndTimingDataWhileRunning()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        // The live prompt line reports cumulative tokens and cumulative elapsed
+        // time ("t = N s"): incremental differences feed the average.
+        Feed(source,
+            "prompt processing, n_tokens = 100, progress = 0.50, t = 1.00 s / 100.0 tokens per second",
+            "prompt processing, n_tokens = 300, progress = 1.00, t = 3.00 s / 100.0 tokens per second");
+
+        var statistics = source.Latest.PromptProcessingStatistics;
+        Assert.Equal(100d, statistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Null(statistics.LastRequestTokensPerSecond);
+        Assert.Equal(0, statistics.CompletedPhases);
+
+        // The completed prompt timing supersedes the live estimate:
+        // (200 - 200 + 3482) / (2 - 2 + 6.50182) = 535.54 tok/s.
+        Feed(source, "prompt eval time = 6501.82 ms / 3482 tokens (1.87 ms per token, 535.54 tokens per second)");
+        Assert.Equal(535.54d, source.Latest.PromptProcessingStatistics.AverageTokensPerSecond!.Value, 1);
+        Assert.Equal(1, source.Latest.PromptProcessingStatistics.CompletedPhases);
+    }
+
+    [Fact]
+    public void StatisticsSurviveIdleTransitionsAfterLiveMeasurements()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        Feed(source,
+            "n_gen = 100, tg = 10.0 t/s, tg_3s = 10.0 t/s, task 7",
+            "n_gen = 500, tg = 25.0 t/s, tg_3s = 25.0 t/s, task 7");
+        var live = source.Latest.GenerationStatistics;
+        // Min and Max operate on the same population as Avg: the incremental
+        // measurement deltas (implied durations 10 s then 20 s → 400 tok / 10 s
+        // = 40 tok/s). The raw cumulative backend rates (10 and 25 t/s) are no
+        // longer used for Min/Max — that mixed population caused Avg to escape
+        // [Min, Max].
+        Assert.Equal(40d, live.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(40d, live.MaximumTokensPerSecond!.Value, 3);
+        Assert.Equal(40d, live.AverageTokensPerSecond!.Value, 3);
+
+        source.EndInstance();
+
+        // Requirement 6: all historical statistics survive the idle transition;
+        // only the Current value becomes unavailable.
+        var idle = source.Latest.GenerationStatistics;
+        Assert.Null(idle.CurrentTokensPerSecond);
+        Assert.Equal(40d, idle.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(40d, idle.MaximumTokensPerSecond!.Value, 3);
+        Assert.Equal(40d, idle.AverageTokensPerSecond!.Value, 3);
+    }
+
+    [Fact]
+    public void ResetDuringActiveGenerationEstablishesANewMeasurementBaseline()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        // A request is already generating: the first live sample would count
+        // 100 tokens / 10 s from the request start if the baseline were not
+        // re-established by the reset.
+        Feed(source, "n_gen = 100, tg = 10.0 t/s, tg_3s = 10.0 t/s, task 8");
+        source.ResetStatistics();
+
+        // Requirement 7: after the reset, only post-reset measurements count.
+        Feed(source,
+            "n_gen = 400, tg = 20.0 t/s, tg_3s = 20.0 t/s, task 8",
+            "n_gen = 700, tg = 23.333333 t/s, tg_3s = 23.333333 t/s, task 8");
+
+        var statistics = source.Latest.GenerationStatistics;
+        Assert.Equal(0, statistics.CompletedPhases);
+        Assert.Null(statistics.LastRequestTokensPerSecond);
+
+        // Implied durations after the reset baseline (100 tok / 10 s):
+        // 400/20 = 20 s → delta 300 tok / 10 s; 700/23.333333 ≈ 30 s → delta
+        // 300 tok / 10 s. Average = 600 / 20 = 30 tok/s. Counting the pre-reset
+        // tokens would instead yield 700 / 30 ≈ 23.33 tok/s. Min and Max share
+        // the same population as Avg: the single live member rate is 30 tok/s.
+        Assert.Equal(30d, statistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, statistics.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, statistics.MaximumTokensPerSecond!.Value, 3);
+
+        // The final timing names the request that spanned the reset boundary.
+        // Its full-request throughput (700 tok / 30 s ≈ 23.33 tok/s) must NOT
+        // repopulate the post-reset Min/Max/Avg window: Avg stays at the valid
+        // post-reset estimate (30 tok/s), no completed phase is counted, and
+        // only Last reports the completed request's throughput.
+        Feed(source, "eval time = 30000.00 ms / 700 tokens (42.86 ms per token, 23.33 tokens per second), task 8");
+        var afterFinal = source.Latest.GenerationStatistics;
+        Assert.Equal(30d, afterFinal.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, afterFinal.MinimumTokensPerSecond!.Value, 3);
+        Assert.Equal(30d, afterFinal.MaximumTokensPerSecond!.Value, 3);
+        Assert.Equal(0, afterFinal.CompletedPhases);
+        Assert.Equal(23.333333d, afterFinal.LastRequestTokensPerSecond!.Value, 3);
+    }
+
+    [Fact]
+    public void ConcurrentSlotsKeepIndependentLiveAccountingAndReconcilePerRequest()
+    {
+        using var source = new LlamaCppTelemetrySource();
+        source.BeginInstance();
+
+        Feed(source,
+            "slot print_timing: id 0 | task 11 | n_gen = 100, tg = 10.0 t/s, tg_3s = 10.0 t/s",
+            "slot print_timing: id 2 | task 22 | n_gen = 1000, tg = 100.0 t/s, tg_3s = 100.0 t/s",
+            "slot print_timing: id 0 | task 11 | n_gen = 300, tg = 20.0 t/s, tg_3s = 20.0 t/s",
+            "slot print_timing: id 2 | task 22 | n_gen = 1500, tg = 50.0 t/s, tg_3s = 50.0 t/s");
+
+        // Each slot's cumulative measurement produces its own incremental delta
+        // against its own baseline: slot 0: 200 tok / 5 s (10 → 15 implied s);
+        // slot 2: 500 tok / 20 s (10 → 30 implied s) → 700 tok / 25 s = 28 tok/s.
+        Assert.Equal(28d, source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(70d, source.Latest.GenerationStatistics.CurrentTokensPerSecond!.Value, 3);
+
+        // Completing one slot's request reconciles only that request's live
+        // estimates; the other slot's live accounting is untouched.
+        Feed(source, "slot release: id 0 | task 11 | stop processing: n_tokens = 100, truncated = 0");
+        Feed(source, "eval time = 10000.00 ms / 200 tokens (50.00 ms per token, 20.0 tokens per second), task 11");
+
+        var statistics = source.Latest.GenerationStatistics;
+        // (700 - 200 + 200) / (25 - 5 + 10) = 700 / 30 ≈ 23.333 tok/s.
+        Assert.Equal(23.333333d, statistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(1, statistics.CompletedPhases);
+        Assert.Equal(20d, statistics.LastRequestTokensPerSecond!.Value, 3);
+
+        // Slot 2 is still live and independent: its baseline continues to accrue
+        // (2000 tok at 50 t/s implies 40 s → a 500 tok / 10 s delta).
+        Feed(source, "slot print_timing: id 2 | task 22 | n_gen = 2000, tg = 50.0 t/s, tg_3s = 50.0 t/s");
+        // (700 + 500) / (30 + 10) = 1200 / 40 = 30 tok/s.
+        Assert.Equal(30d, source.Latest.GenerationStatistics.AverageTokensPerSecond!.Value, 3);
+        Assert.Equal(50d, source.Latest.Slots.First(s => s.SlotId == 2).LiveGenerationTokensPerSecond!.Value, 3);
+        Assert.Null(source.Latest.Slots.First(s => s.SlotId == 0).LiveGenerationTokensPerSecond);
     }
 }

@@ -37,6 +37,14 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
     private readonly ThroughputStatisticsAccumulator _promptProcessingStatistics = new();
     private System.DateTimeOffset? _statisticsResetUtc;
 
+    // Reset boundary: the highest request (task) identifier seen at the most
+    // recent statistics reset. Backend task identifiers increase monotonically
+    // within one server instance, so any completion timing naming a task at or
+    // below this boundary describes a phase that completed before the reset (or
+    // spans the boundary) and must not repopulate the post-reset Min/Max/Avg
+    // window. Null until the first reset; cleared with a new server instance.
+    private long? _resetBoundaryTaskId;
+
     // Last completed request measurements.
     private double? _lastRequestGenerationTokensPerSecond;
     private double? _lastRequestPromptProcessingTokensPerSecond;
@@ -146,6 +154,7 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
             _generationStatistics.Reset();
             _promptProcessingStatistics.Reset();
             _statisticsResetUtc = System.DateTimeOffset.UtcNow;
+            _resetBoundaryTaskId = null;
             _slots.Clear();
             _unattributedInFlight = 0;
             _collecting = true;
@@ -181,7 +190,35 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
                 state.LastRequestPromptTokensPerSecond = null;
                 state.LastCountedEvalTaskId = null;
                 state.LastCountedPromptTaskId = null;
+
+                // A statistics reset establishes a new measurement baseline for
+                // any in-flight request: the live-estimated contributions are
+                // discarded and the cumulative baselines are kept, so subsequent
+                // live measurements count only the tokens and duration produced
+                // after the reset — never tokens generated before it.
+                state.LivePromptEstimateTokens = 0;
+                state.LivePromptEstimateDurationSeconds = 0;
+                state.LiveEvalEstimateTokens = 0;
+                state.LiveEvalEstimateDurationSeconds = 0;
+
+                // The task being processed (or last seen) at the reset defines
+                // the statistical collection boundary: delayed or duplicated
+                // completion timings naming that task must never repopulate the
+                // post-reset window with pre-reset tokens or durations.
+                if (state.CurrentTaskId is long taskId
+                    && (_resetBoundaryTaskId is not long boundary || taskId > boundary))
+                {
+                    _resetBoundaryTaskId = taskId;
+                }
             }
+
+            // A reset performed while no task id has been observed still
+            // establishes a boundary: it filters delayed or duplicated
+            // final-timing lines that carry no task attribution (they would
+            // otherwise be counted as belonging to the post-reset window),
+            // while any newly attributed task id (always greater than this
+            // sentinel) continues to be counted.
+            _resetBoundaryTaskId ??= long.MinValue;
 
             _statisticsResetUtc = System.DateTimeOffset.UtcNow;
 
@@ -281,6 +318,12 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
                     NoteTask(observation.SlotId, observation.TaskId);
                     var state = TouchSlot(observation.SlotId);
                     state.LivePromptProcessingTokensPerSecond = IsValidRate(prompt.TokensPerSecond) ? prompt.TokensPerSecond : null;
+
+                    // The backend-reported cumulative rate is the Current value
+                    // only; the statistical population (Min/Max/Avg) is fed by
+                    // genuine incremental token and timing differences, which
+                    // NoteLivePromptSample converts and records.
+                    NoteLivePromptSample(state, prompt.PromptTokens, prompt.TokensPerSecond, prompt.CumulativeSeconds);
                     break;
                 }
 
@@ -290,6 +333,12 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
                     var state = TouchSlot(observation.SlotId);
                     state.LiveGenerationTokensPerSecond = IsValidRate(generation.TokensPerSecond) ? generation.TokensPerSecond : null;
                     state.LiveGenerationRollingTokensPerSecond = IsValidRate(generation.RollingTokensPerSecond ?? 0d) ? generation.RollingTokensPerSecond : null;
+
+                    // The backend-reported cumulative rate is the Current value
+                    // only; the statistical population (Min/Max/Avg) is fed by
+                    // genuine incremental token and timing differences, which
+                    // NoteLiveGenerationSample converts and records.
+                    NoteLiveGenerationSample(state, generation.GeneratedTokens, generation.TokensPerSecond);
 
                     // Generation has begun on this slot: its prompt-processing
                     // phase is over, so the prompt current measurement becomes
@@ -307,11 +356,47 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
                     // The prompt phase just completed: its live rate is now history.
                     state.LivePromptProcessingTokensPerSecond = null;
 
+                    if (IsBoundaryTask(observation.TaskId, state.CurrentTaskId))
+                    {
+                        // This phase completed before the statistics reset (or
+                        // spans the reset boundary). Its full-request timing must
+                        // never repopulate the post-reset Min/Max/Avg window with
+                        // pre-reset tokens or durations; the valid post-reset live
+                        // estimates remain as this phase's only contribution.
+                        // Last still reports the completed request's throughput
+                        // (documented completed-request semantics).
+                        state.LastPromptCumulativeTokens = null;
+                        state.LastPromptCumulativeSeconds = null;
+                        _promptProcessingStatistics.RecordCompletedPhase(
+                            promptEval.Tokens,
+                            promptEval.DurationMilliseconds / 1000.0,
+                            spansStatisticsReset: true);
+                        _lastRequestPromptProcessingTokensPerSecond = promptEval.TokensPerSecond;
+                        UpdateSlotLastRequest(observation.SlotId, promptEval.Tokens, null, promptEval.TokensPerSecond, null, null);
+
+                        break;
+                    }
+
                     // Repeated cumulative timing entries for the same request are
                     // counted exactly once, keyed by the request (task) identifier.
                     if (ShouldCountCompletedPhase(state, observation.TaskId, isGeneration: false))
                     {
-                        _promptProcessingStatistics.RecordCompletedPhase(promptEval.Tokens, promptEval.DurationMilliseconds / 1000.0);
+                        // Reconcile the live counters: the live incremental
+                        // estimates for this request are removed before the exact
+                        // completed-phase timing is added, so live samples are
+                        // never double-counted. The estimates may live in another
+                        // slot's state when this completion line omits slot
+                        // attribution, so the owner is resolved by task id.
+                        var estimateState = ResolveLiveEstimateOwner(observation, isGeneration: false);
+                        _promptProcessingStatistics.RecordCompletedPhase(
+                            promptEval.Tokens,
+                            promptEval.DurationMilliseconds / 1000.0,
+                            liveEstimateTokens: estimateState.LivePromptEstimateTokens,
+                            liveEstimateDurationSeconds: estimateState.LivePromptEstimateDurationSeconds);
+                        estimateState.LivePromptEstimateTokens = 0;
+                        estimateState.LivePromptEstimateDurationSeconds = 0;
+                        estimateState.LastPromptCumulativeTokens = null;
+                        estimateState.LastPromptCumulativeSeconds = null;
                         _lastRequestPromptProcessingTokensPerSecond = promptEval.TokensPerSecond;
                         _lastRequestPromptTokens = promptEval.Tokens;
                         UpdateSlotLastRequest(observation.SlotId, promptEval.Tokens, null, promptEval.TokensPerSecond, null, null);
@@ -329,9 +414,47 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
                     state.LiveGenerationTokensPerSecond = null;
                     state.LiveGenerationRollingTokensPerSecond = null;
 
+                    if (IsBoundaryTask(observation.TaskId, state.CurrentTaskId))
+                    {
+                        // This request spans (or completed before) the statistics
+                        // reset boundary: its full-request timing would reintroduce
+                        // pre-reset tokens and durations into the post-reset
+                        // Min/Max/Avg window, so it is not counted there. The valid
+                        // post-reset live estimates remain as this request's
+                        // contribution. Last still reports the completed request's
+                        // overall throughput (documented completed-request
+                        // semantics).
+                        state.LastEvalCumulativeTokens = null;
+                        state.LastEvalImpliedDurationSeconds = null;
+                        _generationStatistics.RecordCompletedPhase(
+                            eval.Tokens,
+                            eval.DurationMilliseconds / 1000.0,
+                            spansStatisticsReset: true);
+                        _lastRequestGenerationTokensPerSecond = eval.TokensPerSecond;
+                        _lastRequestGeneratedTokens = eval.Tokens;
+                        _lastRequestCompletedUtc = System.DateTimeOffset.UtcNow;
+                        UpdateSlotLastRequest(observation.SlotId, null, eval.Tokens, null, eval.TokensPerSecond, null);
+                        break;
+                    }
+
                     if (ShouldCountCompletedPhase(state, observation.TaskId, isGeneration: true))
                     {
-                        _generationStatistics.RecordCompletedPhase(eval.Tokens, eval.DurationMilliseconds / 1000.0);
+                        // Reconcile the live counters: the live incremental
+                        // estimates for this request are removed before the exact
+                        // completed-phase timing is added, so live samples are
+                        // never double-counted. The estimates may live in another
+                        // slot's state when this completion line omits slot
+                        // attribution, so the owner is resolved by task id.
+                        var estimateState = ResolveLiveEstimateOwner(observation, isGeneration: true);
+                        _generationStatistics.RecordCompletedPhase(
+                            eval.Tokens,
+                            eval.DurationMilliseconds / 1000.0,
+                            liveEstimateTokens: estimateState.LiveEvalEstimateTokens,
+                            liveEstimateDurationSeconds: estimateState.LiveEvalEstimateDurationSeconds);
+                        estimateState.LiveEvalEstimateTokens = 0;
+                        estimateState.LiveEvalEstimateDurationSeconds = 0;
+                        estimateState.LastEvalCumulativeTokens = null;
+                        estimateState.LastEvalImpliedDurationSeconds = null;
                         _lastRequestGenerationTokensPerSecond = eval.TokensPerSecond;
                         _lastRequestGeneratedTokens = eval.Tokens;
                         _lastRequestCompletedUtc = System.DateTimeOffset.UtcNow;
@@ -365,6 +488,35 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
         tokensPerSecond.HasValue && double.IsFinite(tokensPerSecond.Value) && tokensPerSecond.Value > 0;
 
     /// <summary>
+    /// True when a completion timing describes a request that is at or behind the
+    /// current statistics reset boundary. Backend task identifiers increase
+    /// monotonically within one server instance, so a task at or below the
+    /// boundary completed before the reset (or spans it) and must not
+    /// repopulate the post-reset Min/Max/Avg window. When the line omits its
+    /// task identifier, the slot's current task identifier is used instead. A
+    /// completion line that names no request at all cannot be proven to belong
+    /// to a post-reset request, so once a reset has occurred it is treated as
+    /// boundary history (documented limitation: such delayed or duplicate
+    /// final timings never repopulate the post-reset Min/Max/Avg window; the
+    /// valid post-reset live estimates remain as the contribution).
+    /// </summary>
+    private bool IsBoundaryTask(long? observedTaskId, long? slotCurrentTaskId)
+    {
+        if (_resetBoundaryTaskId is not long boundary)
+        {
+            return false;
+        }
+
+        var effectiveTaskId = observedTaskId ?? slotCurrentTaskId;
+        if (effectiveTaskId is not long taskId)
+        {
+            return true;
+        }
+
+        return taskId <= boundary;
+    }
+
+    /// <summary>
     /// True when a completed-phase timing entry must be counted into the
     /// cumulative statistics. Repeated cumulative timing entries from the same
     /// request carry the same task identifier and are counted exactly once.
@@ -393,6 +545,114 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Converts one live prompt processing observation — a cumulative token count
+    /// and cumulative elapsed time — into an incremental (tokens, duration) delta
+    /// against the slot's previous live measurement, feeding the phase's
+    /// token-weighted average. The first observation of a measurement series
+    /// only establishes the baseline: tokens generated before the baseline (for
+    /// example before a statistics reset) are never counted. A decreasing or
+    /// non-finite cumulative measurement also re-establishes the baseline instead
+    /// of producing negative or fabricated deltas.
+    /// </summary>
+    private void NoteLivePromptSample(SlotState state, long? cumulativeTokens, double? rate, double? cumulativeSeconds)
+    {
+        if (cumulativeTokens is not long tokens || tokens <= 0
+            || cumulativeSeconds is not double seconds || seconds <= 0 || !double.IsFinite(seconds)
+            || !IsValidRate(rate))
+        {
+            return;
+        }
+
+        if (state.LastPromptCumulativeTokens is long lastTokens && state.LastPromptCumulativeSeconds is double lastSeconds
+            && tokens >= lastTokens && seconds >= lastSeconds)
+        {
+            var deltaTokens = tokens - lastTokens;
+            var deltaDuration = seconds - lastSeconds;
+            if (deltaTokens > 0 && deltaDuration > 0)
+            {
+                _promptProcessingStatistics.RecordLiveEstimate(deltaTokens, deltaDuration);
+                state.LivePromptEstimateTokens += deltaTokens;
+                state.LivePromptEstimateDurationSeconds += deltaDuration;
+            }
+        }
+
+        state.LastPromptCumulativeTokens = tokens;
+        state.LastPromptCumulativeSeconds = seconds;
+    }
+
+    /// <summary>
+    /// Converts one live generation observation — a cumulative generated-token
+    /// count and its cumulative rate — into an incremental (tokens, duration)
+    /// delta against the slot's previous live measurement. The cumulative
+    /// duration is derived from the reported cumulative measurements themselves
+    /// (duration = tokens / rate); when the backend does not report enough
+    /// information to derive it, the average is left to the measurements that do
+    /// exist rather than fabricating precision. Baseline semantics match
+    /// <see cref="NoteLivePromptSample"/>.
+    /// </summary>
+    private void NoteLiveGenerationSample(SlotState state, long? cumulativeTokens, double? rate)
+    {
+        if (cumulativeTokens is not long tokens || tokens <= 0 || !IsValidRate(rate))
+        {
+            return;
+        }
+
+        var impliedDuration = tokens / rate!.Value;
+        if (!double.IsFinite(impliedDuration) || impliedDuration < 0)
+        {
+            return;
+        }
+
+        if (state.LastEvalCumulativeTokens is long lastTokens && state.LastEvalImpliedDurationSeconds is double lastDuration
+            && tokens >= lastTokens && impliedDuration >= lastDuration)
+        {
+            var deltaTokens = tokens - lastTokens;
+            var deltaDuration = impliedDuration - lastDuration;
+            if (deltaTokens > 0 && deltaDuration > 0)
+            {
+                _generationStatistics.RecordLiveEstimate(deltaTokens, deltaDuration);
+                state.LiveEvalEstimateTokens += deltaTokens;
+                state.LiveEvalEstimateDurationSeconds += deltaDuration;
+            }
+        }
+
+        state.LastEvalCumulativeTokens = tokens;
+        state.LastEvalImpliedDurationSeconds = impliedDuration;
+    }
+
+    /// <summary>
+    /// Resolves the slot state that owns the live incremental estimates for the
+    /// request an observation describes. Completion lines sometimes omit the
+    /// slot attribution that the live lines carried; when the request's task
+    /// identifier is known, the owning slot is located by task identifier so
+    /// the live estimates are reconciled exactly once regardless of which
+    /// bucket the completion line landed in.
+    /// </summary>
+    private SlotState ResolveLiveEstimateOwner(LlamaCppTelemetryObservation observation, bool isGeneration)
+    {
+        if (observation.TaskId is long taskId)
+        {
+            foreach (var state in _slots.Values)
+            {
+                if (state.CurrentTaskId != taskId)
+                {
+                    continue;
+                }
+
+                var hasPendingEstimate = isGeneration
+                    ? state.LiveEvalEstimateTokens > 0
+                    : state.LivePromptEstimateTokens > 0;
+                if (hasPendingEstimate)
+                {
+                    return state;
+                }
+            }
+        }
+
+        return TouchSlot(observation.SlotId);
     }
 
     /// <summary>Remembers the current request (task) identifier of a slot when the backend names one.</summary>
@@ -528,6 +788,14 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
         double? aggregateGeneration = null;
         double? aggregateGenerationRolling = null;
         double? aggregatePrompt = null;
+
+        // Extrema are retained inside each phase's accumulator as historical
+        // running minima/maxima over every valid incremental measurement since
+        // the statistics reset: the minimum never increases and the maximum never
+        // decreases during continuous sampling. No display-time overlay is needed
+        // or applied — the accumulator extrema describe exactly the measurement
+        // population the token-weighted average is computed from, so Min ≤ Avg ≤
+        // Max holds for every snapshot.
         foreach (var state in _slots.Values)
         {
             aggregateGeneration = AddToAggregate(aggregateGeneration, state.LiveGenerationTokensPerSecond);
@@ -644,6 +912,21 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
         public double? LiveGenerationTokensPerSecond;
         public double? LiveGenerationRollingTokensPerSecond;
         public double? LivePromptProcessingTokensPerSecond;
+
+        // Live incremental accounting for the token-weighted average: the last
+        // cumulative (tokens, duration) measurement of each phase, used to derive
+        // incremental differences, and the total live-estimated contribution of
+        // the current request, removed when its exact completed-phase timing
+        // arrives. Constant memory: a handful of scalars per slot, never a
+        // sample history.
+        public long? LastPromptCumulativeTokens;
+        public double? LastPromptCumulativeSeconds;
+        public double LivePromptEstimateTokens;
+        public double LivePromptEstimateDurationSeconds;
+        public long? LastEvalCumulativeTokens;
+        public double? LastEvalImpliedDurationSeconds;
+        public double LiveEvalEstimateTokens;
+        public double LiveEvalEstimateDurationSeconds;
 
         // Request attribution: the current task identifier and the last task
         // identifier counted into each phase's cumulative statistics. Bounded:

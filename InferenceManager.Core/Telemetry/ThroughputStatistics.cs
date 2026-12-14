@@ -16,20 +16,41 @@ public sealed record ThroughputStatistics
     /// </summary>
     public double? CurrentTokensPerSecond { get; init; }
 
-    /// <summary>Lowest valid completed-phase throughput since the statistics reset, tok/s.</summary>
+    /// <summary>
+    /// Lowest valid throughput observed since the statistics reset: completed
+    /// -phase throughputs and live incremental (tokens, duration) measurement
+    /// rates. This is a historical extremum: it never increases during continuous
+    /// sampling. The average is computed from exactly this measurement
+    /// population, so Min ≤ Avg ≤ Max holds for every snapshot. Raw backend
+    /// cumulative rate reports are not part of this population; they are reported
+    /// as the Current value.
+    /// </summary>
     public double? MinimumTokensPerSecond { get; init; }
 
-    /// <summary>Highest valid completed-phase throughput since the statistics reset, tok/s.</summary>
+    /// <summary>
+    /// Highest valid throughput observed since the statistics reset, defined
+    /// exactly as <see cref="MinimumTokensPerSecond"/> is for the maximum: this
+    /// is a historical extremum that never decreases during continuous sampling,
+    /// and Min ≤ Avg ≤ Max always holds.
+    /// </summary>
     public double? MaximumTokensPerSecond { get; init; }
 
     /// <summary>
     /// Token-weighted average throughput since the statistics reset: total
     /// processed or generated tokens divided by their accumulated processing
-    /// duration. Never an average of cumulative rate samples.
+    /// duration, continuously updated as live incremental token and timing
+    /// deltas arrive. Never an average of throughput rate samples. Because
+    /// Min/Max are taken over this same measurement population, Min ≤ Avg ≤ Max
+    /// holds for every snapshot, allowing floating-point tolerance.
     /// </summary>
     public double? AverageTokensPerSecond { get; init; }
 
-    /// <summary>Throughput of the most recent completed request's phase, tok/s.</summary>
+    /// <summary>
+    /// Throughput of the most recent completed request's phase, tok/s. Unlike
+    /// Min/Max/Avg, Last describes the full completed request even when that
+    /// request spans a statistics reset boundary: it is the completed-request
+    /// throughput by definition and never contributes to Min/Max/Avg.
+    /// </summary>
     public double? LastRequestTokensPerSecond { get; init; }
 
     /// <summary>Total tokens counted into the average since the statistics reset.</summary>
@@ -49,6 +70,17 @@ public sealed record ThroughputStatistics
 /// counters and extrema are retained, never sample histories. Invalid samples
 /// (non-finite or non-positive throughputs, non-positive durations) are excluded
 /// from the accumulated statistics. All members are thread-safe.
+/// <para>
+/// Measurement population: Min and Max are historical running extrema over every
+/// valid incremental measurement observed since the statistics reset — each live
+/// incremental (tokens, duration) delta contributes its own rate, and each
+/// completed-phase throughput contributes its rate. Extrema only ever widen: the
+/// minimum never increases and the maximum never decreases during continuous
+/// sampling. Because the average is the duration-weighted mean of those same
+/// measurements, Min ≤ Avg ≤ Max always holds. Raw backend-reported cumulative
+/// rates are not a statistical population and never enter Min/Max/Avg; they are
+/// reported separately as the Current value.
+/// </para>
 /// </summary>
 public sealed class ThroughputStatisticsAccumulator
 {
@@ -65,6 +97,55 @@ public sealed class ThroughputStatisticsAccumulator
     private double _last;
 
     /// <summary>
+    /// Adds one incremental (tokens, duration) delta derived from live cumulative
+    /// measurements to the token-weighted average accumulators and to the
+    /// historical extrema. Deltas must be genuine incremental differences: the
+    /// same cumulative measurement must never contribute twice. Invalid deltas
+    /// (non-positive or non-finite) are excluded rather than fabricated into
+    /// precision.
+    /// <para>
+    /// Each valid delta is a genuine incremental throughput measurement and is
+    /// ratcheted into the historical Min/Max: the minimum only ever decreases and
+    /// the maximum only ever increases. Live extrema are retained permanently —
+    /// a later completed-phase reconciliation removes the live (tokens, duration)
+    /// contribution from the average totals but never erases the observed
+    /// historical extrema, so Min/Max faithfully represent the lowest and highest
+    /// valid incremental measurements since the statistics reset.
+    /// </para>
+    /// </summary>
+    /// <param name="tokens">Incremental tokens processed or generated during the interval.</param>
+    /// <param name="durationSeconds">Duration of that interval, in seconds.</param>
+    public void RecordLiveEstimate(double tokens, double durationSeconds)
+    {
+        if (tokens <= 0 || !double.IsFinite(tokens) || durationSeconds <= 0 || !double.IsFinite(durationSeconds))
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            _totalTokens += tokens;
+            _totalDurationSeconds += durationSeconds;
+
+            // Historical extrema retention: every valid incremental measurement
+            // widens the observed range. This is what keeps Max from decreasing
+            // and Min from increasing across successive live samples.
+            var tokensPerSecond = tokens / durationSeconds;
+            if (!_hasMinimum || tokensPerSecond < _minimum)
+            {
+                _minimum = tokensPerSecond;
+                _hasMinimum = true;
+            }
+
+            if (!_hasMaximum || tokensPerSecond > _maximum)
+            {
+                _maximum = tokensPerSecond;
+                _hasMaximum = true;
+            }
+        }
+    }
+
+    /// <summary>
     /// Records one completed phase of this throughput measurement. Repeated
     /// cumulative timing entries for the same request are filtered by the caller
     /// (task-identifier attribution), not here: this accumulator counts every
@@ -72,7 +153,31 @@ public sealed class ThroughputStatisticsAccumulator
     /// </summary>
     /// <param name="tokens">Tokens processed or generated by the completed phase.</param>
     /// <param name="durationSeconds">Duration of the completed phase, in seconds.</param>
-    public void RecordCompletedPhase(long tokens, double durationSeconds)
+    /// <param name="liveEstimateTokens">
+    /// Tokens already contributed to the average by live incremental estimates
+    /// for this same request. They are removed before the exact completed-phase
+    /// measurement is added, so live samples are never double-counted.
+    /// </param>
+    /// <param name="liveEstimateDurationSeconds">
+    /// Processing duration already contributed to the average by live incremental
+    /// estimates for this same request; removed alongside
+    /// <paramref name="liveEstimateTokens"/>.
+    /// </param>
+    /// <param name="spansStatisticsReset">
+    /// True when this phase's timing describes a request that completed before
+    /// the current statistics reset boundary or spans that boundary. Such a
+    /// timing must never reintroduce pre-reset tokens or durations into the
+    /// post-reset Min/Max/Avg population: the phase contributes nothing to those
+    /// statistics and the valid post-reset live estimates are retained as its
+    /// only contribution. Only the documented Last value (completed-request
+    /// throughput semantics) is updated.
+    /// </param>
+    public void RecordCompletedPhase(
+        long tokens,
+        double durationSeconds,
+        double liveEstimateTokens = 0,
+        double liveEstimateDurationSeconds = 0,
+        bool spansStatisticsReset = false)
     {
         // Invalid samples never enter the statistics: a non-positive duration or
         // token count cannot yield a meaningful throughput.
@@ -89,6 +194,36 @@ public sealed class ThroughputStatisticsAccumulator
 
         lock (_gate)
         {
+            // Last describes the most recently completed request's phase, whatever
+            // the reset boundary says about it (documented Last semantics).
+            _last = tokensPerSecond;
+            _hasLast = true;
+
+            if (spansStatisticsReset)
+            {
+                // A phase completed before the reset, or spanning the reset
+                // boundary, must not repopulate the post-reset Min/Max/Avg
+                // window with its full-request tokens or durations. The valid
+                // post-reset live estimates already in the totals remain as
+                // this phase's contribution.
+                return;
+            }
+
+            // Reconcile the live counters: the live incremental estimates for
+            // this request are superseded by its exact completed-phase timing.
+            // Removing them before adding the exact measurement guarantees the
+            // request contributes exactly once to the token-weighted average,
+            // and the totals can never become negative.
+            if (liveEstimateTokens > 0 && double.IsFinite(liveEstimateTokens))
+            {
+                _totalTokens = Math.Max(0, _totalTokens - liveEstimateTokens);
+            }
+
+            if (liveEstimateDurationSeconds > 0 && double.IsFinite(liveEstimateDurationSeconds))
+            {
+                _totalDurationSeconds = Math.Max(0, _totalDurationSeconds - liveEstimateDurationSeconds);
+            }
+
             if (!_hasMinimum || tokensPerSecond < _minimum)
             {
                 _minimum = tokensPerSecond;
@@ -104,8 +239,6 @@ public sealed class ThroughputStatisticsAccumulator
             _totalTokens += tokens;
             _totalDurationSeconds += durationSeconds;
             _completedPhases++;
-            _last = tokensPerSecond;
-            _hasLast = true;
         }
     }
 

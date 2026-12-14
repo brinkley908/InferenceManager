@@ -29,8 +29,18 @@ public sealed record SlotsConfiguredObservation : LlamaCppTelemetryObservation
 /// <summary>Live prompt processing progress line (in-flight request).</summary>
 public sealed record PromptProcessingLiveObservation : LlamaCppTelemetryObservation
 {
+    /// <summary>Cumulative prompt tokens processed so far, when the line reported one.</summary>
     public long? PromptTokens { get; init; }
+
+    /// <summary>Observed cumulative prompt processing rate, tok/s.</summary>
     public double TokensPerSecond { get; init; }
+
+    /// <summary>
+    /// Cumulative prompt processing elapsed time in seconds, as reported by the
+    /// "t = N s" field. Zero when the line did not name one. Cumulative timing
+    /// measurements are converted into incremental differences by the source.
+    /// </summary>
+    public double CumulativeSeconds { get; init; }
 }
 
 /// <summary>Live generation progress line (in-flight request).</summary>
@@ -200,6 +210,7 @@ public static class LlamaCppTelemetryParser
                 PromptTokens = promptProcessing.Groups[1].Value.Length > 0
                     ? ParseLong(promptProcessing.Groups[1].Value)
                     : null,
+                CumulativeSeconds = ParseDouble(promptProcessing.Groups[2].Value),
             });
         }
 
