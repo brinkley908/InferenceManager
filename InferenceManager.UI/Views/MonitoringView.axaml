@@ -94,27 +94,26 @@
 					   Text="{Binding ProcessAttributionText}" />
 			<TextBlock Classes="muted" TextWrapping="Wrap"
 					   Text="{Binding InferenceTelemetryStatusText}" />
+			<StackPanel Orientation="Horizontal" Spacing="12">
+				<TextBlock Classes="muted" VerticalAlignment="Center"
+						   Text="{Binding StatisticsWindowText}" />
+				<Button Content="Reset statistics"
+						Command="{Binding ResetStatisticsCommand}"
+						IsEnabled="{Binding CanResetStatistics}" />
+			</StackPanel>
 			<WrapPanel>
-				<controls:MetricCard Margin="0,0,16,16"
+				<controls:ThroughputCard Margin="0,0,16,16"
 								  IsVisible="{Binding IsGenerationThroughputVisible}"
-								  Title="Live generation"
-								  Value="{Binding LiveGenerationText}"
-								  Detail="current in-flight request" />
-				<controls:MetricCard Margin="0,0,16,16"
+								  Title="Generation throughput"
+								  CurrentText="{Binding GenerationCurrentText}"
+								  StatisticsText="{Binding GenerationStatisticsText}"
+								  Detail="tok/s · min / max / avg / last since reset" />
+				<controls:ThroughputCard Margin="0,0,16,16"
 								  IsVisible="{Binding IsPromptThroughputVisible}"
-								  Title="Live prompt processing"
-								  Value="{Binding LivePromptText}"
-								  Detail="current in-flight request" />
-				<controls:MetricCard Margin="0,0,16,16"
-								  IsVisible="{Binding IsGenerationThroughputVisible}"
-								  Title="Last request generation"
-								  Value="{Binding GenerationLastRequestText}"
-								  Detail="most recent completed request" />
-				<controls:MetricCard Margin="0,0,16,16"
-								  IsVisible="{Binding IsPromptThroughputVisible}"
-								  Title="Last request prompt processing"
-								  Value="{Binding PromptLastRequestText}"
-								  Detail="most recent completed request" />
+								  Title="Prompt processing throughput"
+								  CurrentText="{Binding PromptCurrentText}"
+								  StatisticsText="{Binding PromptStatisticsText}"
+								  Detail="tok/s · min / max / avg / last since reset" />
 				<controls:MetricCard Margin="0,0,16,16"
 								  IsVisible="{Binding IsSlotActivityVisible}"
 								  Title="Active / configured slots"

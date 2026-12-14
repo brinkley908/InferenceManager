@@ -87,7 +87,7 @@
 					<TextBlock Text="Monitoring" FontWeight="SemiBold" />
 					<TextBlock Classes="muted" TextWrapping="Wrap"
 							   Text="Controls monitoring overhead and individual meter visibility. Changes take effect immediately; use Save settings to persist them. Hidden meters keep collecting data; disabled meters stop their optional data collection." />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto">
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
 						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Monitoring mode" Margin="0,4,16,4" />
 						<ComboBox Grid.Row="0" Grid.Column="1"
 								  ItemsSource="{Binding MonitoringModes}"
@@ -99,6 +99,8 @@
 						<NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding MonitoringTelemetryDisplayRefreshIntervalMs}" Minimum="0" Maximum="60000" Increment="100" Margin="0,4" HorizontalAlignment="Stretch" />
 						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Live log viewer updates" Margin="0,4,16,4" />
 						<CheckBox Grid.Row="3" Grid.Column="1" IsChecked="{Binding EnableLiveLogViewer, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
+						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Reset throughput statistics when the monitoring mode changes" Margin="0,4,16,4" TextWrapping="Wrap" />
+						<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding MonitoringResetStatisticsOnModeChange, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
 					</Grid>
 
 					<ItemsControl ItemsSource="{Binding MonitoringMetricRows}">

@@ -53,6 +53,19 @@ public sealed record SlotInferenceTelemetry
     /// <summary>Generation throughput of the most recent completed request, tok/s.</summary>
     public double? LastRequestGenerationTokensPerSecond { get; init; }
 
+    /// <summary>
+    /// Live generation throughput of this slot's in-flight request, tok/s; null
+    /// while the slot is not generating. Tracked per slot so that one slot's
+    /// completed phase never clears another slot's live measurement.
+    /// </summary>
+    public double? LiveGenerationTokensPerSecond { get; init; }
+
+    /// <summary>Live prompt processing throughput of this slot's in-flight request, tok/s.</summary>
+    public double? LivePromptProcessingTokensPerSecond { get; init; }
+
+    /// <summary>Request (task) identifier of this slot's current request, when the backend named one.</summary>
+    public long? CurrentTaskId { get; init; }
+
     /// <summary>Context truncation flag of the most recent completed request.</summary>
     public bool? LastRequestTruncated { get; init; }
 
@@ -137,6 +150,29 @@ public sealed record InferenceTelemetrySnapshot
     /// <summary>When the most recent request completed; null when none has completed.</summary>
     public System.DateTimeOffset? LastRequestCompletedUtc { get; init; }
 
+    // ---- Cumulative throughput statistics (bounded accumulators) ----
+
+    /// <summary>
+    /// Cumulative generation throughput statistics (current, minimum, maximum,
+    /// token-weighted average, last completed request). When multiple inference
+    /// slots are active, measurements from every slot are pooled: the current
+    /// value is the sum of the slots' live generation rates and the average is
+    /// total generated tokens divided by accumulated generation duration.
+    /// </summary>
+    public ThroughputStatistics GenerationStatistics { get; init; } = ThroughputStatistics.Empty;
+
+    /// <summary>
+    /// Cumulative prompt processing throughput statistics, pooled across slots
+    /// exactly as <see cref="GenerationStatistics"/> is for generation.
+    /// </summary>
+    public ThroughputStatistics PromptProcessingStatistics { get; init; } = ThroughputStatistics.Empty;
+
+    /// <summary>
+    /// When the current statistics window began (server instance start, explicit
+    /// reset or automatic mode-change reset); null when never established.
+    /// </summary>
+    public System.DateTimeOffset? StatisticsResetUtc { get; init; }
+
     /// <summary>Per-slot telemetry, ordered by slot id (unattributed first). Bounded in size.</summary>
     public System.Collections.Generic.IReadOnlyList<SlotInferenceTelemetry> Slots { get; init; }
         = System.Array.Empty<SlotInferenceTelemetry>();
@@ -166,6 +202,14 @@ public interface IServerTelemetrySource : System.IDisposable
     /// including last-request statistics, is reset.
     /// </summary>
     void BeginInstance();
+
+    /// <summary>
+    /// Clears the cumulative throughput statistics (minimum, maximum,
+    /// token-weighted average and last completed request values) and restarts
+    /// the statistics window. This is a pure statistics operation: live
+    /// inference, its context and its lifecycle are never touched.
+    /// </summary>
+    void ResetStatistics();
 
     /// <summary>
     /// Ends tracking of the current managed server instance (stopped or failed):

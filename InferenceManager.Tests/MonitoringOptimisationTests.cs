@@ -403,6 +403,10 @@ public sealed class MonitoringOptimisationTests
         {
         }
 
+        public void ResetStatistics()
+        {
+        }
+
         public void Dispose()
         {
         }

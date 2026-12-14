@@ -359,6 +359,10 @@ public sealed class MonitoringBehaviourTests
         {
         }
 
+        public void ResetStatistics()
+        {
+        }
+
         public void Dispose()
         {
         }

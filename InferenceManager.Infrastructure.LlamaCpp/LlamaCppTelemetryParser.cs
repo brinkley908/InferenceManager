@@ -8,6 +8,14 @@ public abstract record LlamaCppTelemetryObservation
 {
     /// <summary>Slot identifier when the line named one, otherwise null.</summary>
     public int? SlotId { get; init; }
+
+    /// <summary>
+    /// Request (task) identifier when the line named one, otherwise null. Observed
+    /// in lines of the form "slot &lt;function&gt;: id &lt;slot&gt; | task &lt;task&gt; | ...".
+    /// Used to attribute measurements to a request and to suppress double counting
+    /// of repeated cumulative timing entries from the same request.
+    /// </summary>
+    public long? TaskId { get; init; }
 }
 
 /// <summary>Server initialisation reported the configured slot count and per-slot context capacity.</summary>
@@ -83,6 +91,9 @@ public sealed record TaskProcessingObservation : LlamaCppTelemetryObservation
 ///   stop processing: n_tokens = 57360, truncated = 0
 ///   selected slot by LCP similarity, f_sim_best = 0.948, f_keep = 1.000
 ///   processing task, is_child = 0
+///   slot print_timing: id 0 | task 2196 | n_gen = 150, tg = 49.56 t/s, tg_3s = 49.89 t/s
+///   slot release: id 0 | task 2196 | stop processing: n_tokens = 57360, truncated = 0
+///   slot launch_slot_: id 2 | task 34306 | processing task, is_child = 0
 /// </summary>
 public static class LlamaCppTelemetryParser
 {
@@ -93,6 +104,13 @@ public static class LlamaCppTelemetryParser
 
     // "slot 0", "slot: 0", "slot=0", "slot #0"
     private static readonly Regex SlotIdPattern = new(@"\bslot\s*[:=#]?\s*(\d{1,4})\b", Options, MatchTimeout);
+
+    // "slot print_timing: id 0", "slot release: id 0", "slot launch_slot_: id 2":
+    // the slot identifier follows the logging function name, not the keyword "slot".
+    private static readonly Regex SlotFunctionIdPattern = new(@"\bslot\s+[\w]+\s*:\s*id\s*(\d{1,4})\b", Options, MatchTimeout);
+
+    // "task 2196": the request (task) identifier of the line.
+    private static readonly Regex TaskFieldPattern = new(@"\btask\s*[:=]?\s*(\d{1,9})\b", Options, MatchTimeout);
 
     private static readonly Regex NSlotsPattern = new(@"\bn_slots\s*=\s*(\d+)", Options, MatchTimeout);
     private static readonly Regex NCtxSlotPattern = new(@"\bn_ctx_slot\s*=\s*(\d+)", Options, MatchTimeout);
@@ -143,6 +161,17 @@ public static class LlamaCppTelemetryParser
             slotId = ParseInt(slotMatch.Groups[1].Value);
         }
 
+        // "slot <function>: id N" carries the authoritative slot identifier even
+        // when the bare "slot N" shorthand is absent.
+        var slotFunctionMatch = SafeMatch(SlotFunctionIdPattern, line);
+        if (slotFunctionMatch is not null)
+        {
+            slotId = ParseInt(slotFunctionMatch.Groups[1].Value);
+        }
+
+        var taskMatch = SafeMatch(TaskFieldPattern, line);
+        long? taskId = taskMatch is null ? null : ParseLong(taskMatch.Groups[1].Value);
+
         // Server initialisation: configured slots and per-slot context capacity.
         var nSlots = SafeMatch(NSlotsPattern, line);
         var nCtxSlot = SafeMatch(NCtxSlotPattern, line);
@@ -152,6 +181,7 @@ public static class LlamaCppTelemetryParser
             Add(new SlotsConfiguredObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 SlotCount = nSlots is null ? null : ParseInt(nSlots.Groups[1].Value),
                 PerSlotContextTokens = nCtxSlot is null ? null : ParseLong(nCtxSlot.Groups[1].Value),
                 KvUnified = kvUnified is null ? null : ParseBool(kvUnified.Groups[1].Value),
@@ -165,6 +195,7 @@ public static class LlamaCppTelemetryParser
             Add(new PromptProcessingLiveObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 TokensPerSecond = ParseDouble(promptProcessing.Groups[3].Value),
                 PromptTokens = promptProcessing.Groups[1].Value.Length > 0
                     ? ParseLong(promptProcessing.Groups[1].Value)
@@ -181,6 +212,7 @@ public static class LlamaCppTelemetryParser
             Add(new GenerationProgressLiveObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 GeneratedTokens = nGen is null ? null : ParseLong(nGen.Groups[1].Value),
                 TokensPerSecond = tg is null ? 0d : ParseDouble(tg.Groups[1].Value),
                 RollingTokensPerSecond = tg3s is null ? null : ParseDouble(tg3s.Groups[1].Value),
@@ -195,6 +227,7 @@ public static class LlamaCppTelemetryParser
             Add(new PromptEvalCompletedObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 DurationMilliseconds = ParseDouble(promptEval.Groups[1].Value),
                 Tokens = ParseLong(promptEval.Groups[2].Value),
                 TokensPerSecond = ParseDouble(promptEval.Groups[3].Value),
@@ -208,6 +241,7 @@ public static class LlamaCppTelemetryParser
                 Add(new EvalCompletedObservation
                 {
                     SlotId = slotId,
+                    TaskId = taskId,
                     DurationMilliseconds = ParseDouble(eval.Groups[1].Value),
                     Tokens = ParseLong(eval.Groups[2].Value),
                     TokensPerSecond = ParseDouble(eval.Groups[3].Value),
@@ -222,6 +256,7 @@ public static class LlamaCppTelemetryParser
             Add(new RequestStoppedObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 ContextTokens = ParseLong(stopProcessing.Groups[1].Value),
                 Truncated = ParseInt(stopProcessing.Groups[2].Value) != 0,
             });
@@ -235,6 +270,7 @@ public static class LlamaCppTelemetryParser
             Add(new PrefixSimilarityObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 BestSimilarity = fSimBest is null ? 0d : ParseDouble(fSimBest.Groups[1].Value),
                 KeepRatio = fKeep is null ? 0d : ParseDouble(fKeep.Groups[1].Value),
             });
@@ -247,6 +283,7 @@ public static class LlamaCppTelemetryParser
             Add(new TaskProcessingObservation
             {
                 SlotId = slotId,
+                TaskId = taskId,
                 IsChild = isChild is null ? null : ParseInt(isChild.Groups[1].Value),
             });
         }

@@ -90,9 +90,22 @@ public static class MetricFormat
         percent.HasValue ? percent.Value.ToString("0.#", Invariant) + " %" : NotAvailable;
 
     public static string FormatRate(double? tokensPerSecond) =>
-        tokensPerSecond.HasValue
+        tokensPerSecond.HasValue && double.IsFinite(tokensPerSecond.Value)
             ? tokensPerSecond.Value.ToString("0.#", Invariant) + " tok/s"
             : NotAvailable;
+
+    /// <summary>
+    /// Formats a duration for statistics-window display, e.g. "3m 12s". Negative
+    /// durations render as the not-available placeholder.
+    /// </summary>
+    public static string FormatDuration(System.TimeSpan duration) =>
+        duration < System.TimeSpan.Zero
+            ? NotAvailable
+            : duration.TotalHours >= 1
+                ? ((int)duration.TotalHours).ToString(Invariant) + "h " + duration.Minutes.ToString("00", Invariant) + "m"
+                : duration.TotalMinutes >= 1
+                    ? ((int)duration.TotalMinutes).ToString(Invariant) + "m " + duration.Seconds.ToString("00", Invariant) + "s"
+                    : duration.Seconds.ToString(Invariant) + "s";
 
     public static string FormatTokenPair(long? used, long? capacity)
     {

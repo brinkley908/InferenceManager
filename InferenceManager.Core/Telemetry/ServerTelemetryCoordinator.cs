@@ -25,6 +25,27 @@ public sealed class ServerTelemetryCoordinator : IDisposable
 
         _controller.StateChanged += OnStateChanged;
         _controller.LogLineReceived += OnLogLine;
+        if (_monitoringSettings is not null)
+        {
+            _monitoringSettings.PropertyChanged += OnMonitoringPropertyChanged;
+        }
+    }
+
+    private void OnMonitoringPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (Volatile.Read(ref _disposed) != 0
+            || _monitoringSettings is null
+            || e.PropertyName != nameof(MonitoringSettings.Mode))
+        {
+            return;
+        }
+
+        // Automatic statistics reset on monitoring-mode transitions, unless the
+        // user configured statistics to be retained across mode changes.
+        if (_monitoringSettings.ResetStatisticsOnModeChange)
+        {
+            _source.ResetStatistics();
+        }
     }
 
     private void OnStateChanged(ServerState state)
@@ -80,6 +101,11 @@ public sealed class ServerTelemetryCoordinator : IDisposable
 
         _controller.StateChanged -= OnStateChanged;
         _controller.LogLineReceived -= OnLogLine;
+        if (_monitoringSettings is not null)
+        {
+            _monitoringSettings.PropertyChanged -= OnMonitoringPropertyChanged;
+        }
+
         _source.EndInstance();
     }
 }

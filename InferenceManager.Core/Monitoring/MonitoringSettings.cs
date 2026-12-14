@@ -158,6 +158,7 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     private int _hardwareInventoryRefreshIntervalMs = DefaultHardwareInventoryRefreshIntervalMs;
     private int _telemetryDisplayRefreshIntervalMs = DefaultTelemetryDisplayRefreshIntervalMs;
     private bool _enableLiveLogViewer = true;
+    private bool _resetStatisticsOnModeChange = true;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -205,6 +206,18 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     {
         get => _enableLiveLogViewer;
         set => Set(ref _enableLiveLogViewer, value);
+    }
+
+    /// <summary>
+    /// When true (the default), switching the monitoring preset mode automatically
+    /// resets the cumulative throughput statistics so that a mode transition never
+    /// blends samples from differently-configured collection regimes. When false,
+    /// statistics are retained across mode changes.
+    /// </summary>
+    public bool ResetStatisticsOnModeChange
+    {
+        get => _resetStatisticsOnModeChange;
+        set => Set(ref _resetStatisticsOnModeChange, value);
     }
 
     /// <summary>Global per-metric preferences (JSON-visible; mutate through the methods below).</summary>
@@ -554,6 +567,7 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         _hardwareInventoryRefreshIntervalMs = DefaultHardwareInventoryRefreshIntervalMs;
         _telemetryDisplayRefreshIntervalMs = DefaultTelemetryDisplayRefreshIntervalMs;
         _enableLiveLogViewer = true;
+        _resetStatisticsOnModeChange = true;
         _mode = MonitoringMode.Standard;
 
         RaiseMetricsChanged();
@@ -561,6 +575,7 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HardwareInventoryRefreshIntervalMs)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TelemetryDisplayRefreshIntervalMs)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EnableLiveLogViewer)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResetStatisticsOnModeChange)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Mode)));
     }
 

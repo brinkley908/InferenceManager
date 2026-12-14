@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using InferenceManager.Core;
 
 namespace InferenceManager.UI.ViewModels;
@@ -44,10 +45,11 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
-        nameof(LiveGenerationText),
-        nameof(LivePromptText),
-        nameof(GenerationLastRequestText),
-        nameof(PromptLastRequestText),
+        nameof(GenerationCurrentText),
+        nameof(GenerationStatisticsText),
+        nameof(PromptCurrentText),
+        nameof(PromptStatisticsText),
+        nameof(StatisticsWindowText),
         nameof(ActiveSlotsText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
@@ -199,17 +201,40 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     // ---- Live inference telemetry (parsed from managed server output) ----
 
-    /// <summary>Live generation throughput while a request is generating; em dash when idle or unavailable.</summary>
-    public string LiveGenerationText => MetricFormat.FormatRate(Telemetry.LiveGenerationTokensPerSecond);
+    /// <summary>
+    /// Current generation throughput: the live rate while generation is active,
+    /// "Idle" when the phase is inactive, or the not-available placeholder when
+    /// not collecting. Never rendered as zero.
+    /// </summary>
+    public string GenerationCurrentText => ThroughputText.Current(
+        Telemetry.GenerationStatistics.CurrentTokensPerSecond,
+        Telemetry.IsCollecting);
 
-    /// <summary>Live prompt processing throughput while a prompt is being processed.</summary>
-    public string LivePromptText => MetricFormat.FormatRate(Telemetry.LivePromptProcessingTokensPerSecond);
+    /// <summary>Generation minimum, maximum, token-weighted average and last completed request.</summary>
+    public string GenerationStatisticsText => ThroughputText.StatisticsLine(Telemetry.GenerationStatistics);
 
-    /// <summary>Generation throughput of the most recent completed request.</summary>
-    public string GenerationLastRequestText => MetricFormat.FormatRate(Telemetry.LastRequestGenerationTokensPerSecond);
+    /// <summary>Current prompt processing throughput, with the same semantics as generation.</summary>
+    public string PromptCurrentText => ThroughputText.Current(
+        Telemetry.PromptProcessingStatistics.CurrentTokensPerSecond,
+        Telemetry.IsCollecting);
 
-    /// <summary>Prompt processing throughput of the most recent completed request.</summary>
-    public string PromptLastRequestText => MetricFormat.FormatRate(Telemetry.LastRequestPromptProcessingTokensPerSecond);
+    /// <summary>Prompt processing minimum, maximum, token-weighted average and last completed request.</summary>
+    public string PromptStatisticsText => ThroughputText.StatisticsLine(Telemetry.PromptProcessingStatistics);
+
+    /// <summary>Elapsed duration of the current statistics collection window.</summary>
+    public string StatisticsWindowText => Telemetry.StatisticsResetUtc.HasValue
+        ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - Telemetry.StatisticsResetUtc.Value)
+        : MetricFormat.NotAvailable;
+
+    /// <summary>Statistics reset is available whenever a telemetry source is attached.</summary>
+    public bool CanResetStatistics => _telemetry is not null;
+
+    /// <summary>
+    /// Clears the cumulative throughput statistics only: inference is never
+    /// restarted and its context is not modified.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanResetStatistics))]
+    private void ResetStatistics() => _telemetry?.ResetStatistics();
 
     /// <summary>Active versus configured inference slots for the current server instance.</summary>
     public string ActiveSlotsText => MetricFormat.FormatSlotPair(Telemetry.ActiveSlots, Telemetry.ConfiguredSlots);

@@ -24,8 +24,11 @@ public sealed partial class DashboardViewModel : ViewModelBase
         nameof(SystemMemoryProgress),
         nameof(CpuUtilizationValue),
         nameof(CpuUtilizationProgress),
-        nameof(GenerationThroughputText),
-        nameof(PromptThroughputText),
+        nameof(GenerationCurrentText),
+        nameof(GenerationStatisticsText),
+        nameof(PromptCurrentText),
+        nameof(PromptStatisticsText),
+        nameof(StatisticsWindowText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
         nameof(ActiveSlotsText),
@@ -37,8 +40,11 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
-        nameof(GenerationThroughputText),
-        nameof(PromptThroughputText),
+        nameof(GenerationCurrentText),
+        nameof(GenerationStatisticsText),
+        nameof(PromptCurrentText),
+        nameof(PromptStatisticsText),
+        nameof(StatisticsWindowText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
         nameof(ActiveSlotsText))]
@@ -48,6 +54,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private readonly Action<Action> _uiPost;
     private readonly HardwareMonitorService? _hardwareMonitor;
     private readonly InferenceServerSettings? _settings;
+    private readonly IServerTelemetrySource? _telemetry;
     private readonly MonitoringSettings _monitoringSettings;
     private string? _failureReason;
     private HardwareSnapshot? _hardwareSnapshot;
@@ -92,6 +99,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _hardwareMonitor = hardwareMonitor;
         _settings = settings;
+        _telemetry = telemetry;
         _monitoringSettings = settings?.Monitoring ?? new MonitoringSettings();
         _hardwareSnapshot = hardwareMonitor?.Latest;
         _inferenceTelemetry = telemetry?.Latest ?? InferenceTelemetrySnapshot.Empty;
@@ -284,23 +292,35 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _hardwareSnapshot?.CpuUtilizationPercent ?? Snapshot.CpuUtilizationPercent;
 
     /// <summary>
-    /// Generation throughput in tokens per second: the live in-flight rate while
-    /// generation is active, otherwise the most recent completed request's rate.
-    /// Null (placeholder) when neither measurement exists.
+    /// Current generation throughput: the largest and most prominent value on the
+    /// consolidated card. Live rate while generation is active, "Idle" when the
+    /// phase is inactive, or the not-available placeholder when not collecting.
     /// </summary>
-    public string GenerationThroughputText => MetricFormat.FormatRate(
-        InferenceTelemetry.LiveGenerationTokensPerSecond
-        ?? InferenceTelemetry.LastRequestGenerationTokensPerSecond
-        ?? Snapshot.GenerationTokensPerSecond);
+    public string GenerationCurrentText => ThroughputText.Current(
+        InferenceTelemetry.GenerationStatistics.CurrentTokensPerSecond,
+        InferenceTelemetry.IsCollecting);
+
+    /// <summary>Generation minimum, maximum, token-weighted average and last completed request.</summary>
+    public string GenerationStatisticsText => ThroughputText.StatisticsLine(InferenceTelemetry.GenerationStatistics);
 
     /// <summary>
-    /// Prompt processing throughput in tokens per second: the live rate while a
-    /// prompt is being processed, otherwise the most recent completed request.
+    /// Current prompt processing throughput, with the same semantics as
+    /// <see cref="GenerationCurrentText"/> for the prompt processing phase.
     /// </summary>
-    public string PromptThroughputText => MetricFormat.FormatRate(
-        InferenceTelemetry.LivePromptProcessingTokensPerSecond
-        ?? InferenceTelemetry.LastRequestPromptProcessingTokensPerSecond
-        ?? Snapshot.PromptProcessingTokensPerSecond);
+    public string PromptCurrentText => ThroughputText.Current(
+        InferenceTelemetry.PromptProcessingStatistics.CurrentTokensPerSecond,
+        InferenceTelemetry.IsCollecting);
+
+    /// <summary>Prompt processing minimum, maximum, token-weighted average and last completed request.</summary>
+    public string PromptStatisticsText => ThroughputText.StatisticsLine(InferenceTelemetry.PromptProcessingStatistics);
+
+    /// <summary>Elapsed duration of the current statistics collection window.</summary>
+    public string StatisticsWindowText => InferenceTelemetry.StatisticsResetUtc.HasValue
+        ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - InferenceTelemetry.StatisticsResetUtc.Value)
+        : MetricFormat.NotAvailable;
+
+    /// <summary>Statistics reset is available whenever a telemetry source is attached.</summary>
+    public bool CanResetStatistics => _telemetry is not null;
 
     /// <summary>
     /// Context occupancy of the most recently completed request against the
@@ -347,6 +367,13 @@ public sealed partial class DashboardViewModel : ViewModelBase
             await _controller.RestartAsync();
         }
     }
+
+    /// <summary>
+    /// Clears the cumulative throughput statistics only: inference is never
+    /// restarted and its context is not modified.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanResetStatistics))]
+    private void ResetStatistics() => _telemetry?.ResetStatistics();
 
     private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

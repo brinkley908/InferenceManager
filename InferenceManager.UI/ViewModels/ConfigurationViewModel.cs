@@ -78,6 +78,9 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     [ObservableProperty]
     private bool _enableLiveLogViewer;
 
+    [ObservableProperty]
+    private bool _monitoringResetStatisticsOnModeChange;
+
     partial void OnMonitoringModeChanged(MonitoringMode value)
     {
         if (_isLoading || _writeBackInProgress)
@@ -119,6 +122,17 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         }
 
         _services.Settings.Monitoring.EnableLiveLogViewer = value;
+        StatusText = "Unsaved changes";
+    }
+
+    partial void OnMonitoringResetStatisticsOnModeChangeChanged(bool value)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _services.Settings.Monitoring.ResetStatisticsOnModeChange = value;
         StatusText = "Unsaved changes";
     }
 
@@ -334,6 +348,7 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             MonitoringMode = settings.Monitoring.Mode;
             MonitoringHardwareSamplingIntervalMs = settings.Monitoring.HardwareSamplingIntervalMs;
             MonitoringTelemetryDisplayRefreshIntervalMs = settings.Monitoring.TelemetryDisplayRefreshIntervalMs;
+            MonitoringResetStatisticsOnModeChange = settings.Monitoring.ResetStatisticsOnModeChange;
             EnableLiveLogViewer = settings.Monitoring.EnableLiveLogViewer;
             LlamaServerPath = settings.LlamaServerPath ?? string.Empty;
             BackendLibraryDirectories = string.Join('\n', settings.BackendLibraryDirectories);
