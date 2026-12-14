@@ -13,6 +13,12 @@ public partial class MainViewModel : ViewModelBase
     [ObservableProperty]
     private object? _currentSection;
 
+    /// <summary>
+    /// Coordinates graceful application shutdown: confirms intent, stops the
+    /// managed inference server and releases lifecycle resources before exit.
+    /// </summary>
+    public ApplicationShutdownCoordinator Shutdown { get; }
+
     public MainViewModel()
         : this(new AppServices())
     {
@@ -20,6 +26,7 @@ public partial class MainViewModel : ViewModelBase
 
     public MainViewModel(AppServices services)
     {
+        Shutdown = new ApplicationShutdownCoordinator(services.ServerController, services);
         Sections.Add(new NavigationItemViewModel("Dashboard", "\u25CE", new DashboardViewModel(services.ServerController, static action => Avalonia.Threading.Dispatcher.UIThread.Post(action), services.HardwareMonitor, services.Settings, services.InferenceTelemetry)));
         Sections.Add(new NavigationItemViewModel("Models", "\u25A4", new ModelsViewModel(services)));
         Sections.Add(new NavigationItemViewModel("Configuration", "\u2699", new ConfigurationViewModel(services)));

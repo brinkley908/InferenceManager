@@ -8,7 +8,7 @@ namespace InferenceManager.UI;
 /// Composition root for the shared services used by the section view models.
 /// Keeps business logic out of GUI event handlers.
 /// </summary>
-public sealed class AppServices
+public sealed class AppServices : IDisposable
 {
     public AppServices()
         : this(new SettingsStore())
@@ -49,4 +49,17 @@ public sealed class AppServices
     /// inference server lifecycle.
     /// </summary>
     public HardwareMonitorService? HardwareMonitor { get; }
+
+    /// <summary>
+    /// Releases every lifecycle-bound resource: telemetry subscriptions, the
+    /// hardware monitoring loop and the managed inference process. Called only
+    /// after the managed process has been stopped during application shutdown.
+    /// </summary>
+    public void Dispose()
+    {
+        TelemetryCoordinator.Dispose();
+        HardwareMonitor?.Dispose();
+        InferenceTelemetry.Dispose();
+        ServerController.Dispose();
+    }
 }

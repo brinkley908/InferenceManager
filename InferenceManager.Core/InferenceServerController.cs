@@ -25,6 +25,7 @@ public sealed class InferenceServerController : IDisposable
     private ServerState _state = ServerState.Stopped;
     private IInferenceProcess? _process;
     private CancellationTokenSource? _outputPumpCts;
+    private int _shutdownRequested;
 
     public InferenceServerController(
         InferenceServerSettings settings,
@@ -62,6 +63,20 @@ public sealed class InferenceServerController : IDisposable
     /// <summary>True when the underlying process runner simulates operation.</summary>
     public bool IsSimulated => _runner.IsSimulated;
 
+    /// <summary>
+    /// True once <see cref="ShutdownAsync"/> has been requested. Once set, start
+    /// and restart requests are permanently refused so the application can exit
+    /// without ever launching an orphaned inference process.
+    /// </summary>
+    public bool IsShutdownRequested => Volatile.Read(ref _shutdownRequested) != 0;
+
+    /// <summary>
+    /// True while a managed process handle is attached — including processes left
+    /// behind by a failed startup — meaning closing the application would orphan
+    /// a live inference server unless a shutdown is performed.
+    /// </summary>
+    public bool HasManagedProcess => _process is not null;
+
     public event Action<ServerState>? StateChanged;
 
     /// <summary>Server output lines with secrets already redacted.</summary>
@@ -82,6 +97,12 @@ public sealed class InferenceServerController : IDisposable
 
         try
         {
+            if (IsShutdownRequested)
+            {
+                EmitClassifiedLog(ServerLogStream.StandardError, "Application shutdown has been requested; the start request was ignored.", ServerLogCategory.Warning);
+                return;
+            }
+
             if (State is ServerState.Starting or ServerState.Running or ServerState.Stopping)
             {
                 EmitClassifiedLog(ServerLogStream.StandardError, "The server is already running or transitioning; the start request was ignored.", ServerLogCategory.Warning);
@@ -121,6 +142,40 @@ public sealed class InferenceServerController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Permanently shuts down the managed inference server so the owning
+    /// application can exit without orphaning the process. Duplicate calls are
+    /// no-ops: the shutdown is serialized against every other lifecycle
+    /// operation, start and restart requests are refused afterwards, and the
+    /// output pump and cancellation resources are released exactly once.
+    /// </summary>
+    public async Task ShutdownAsync()
+    {
+        if (Interlocked.Exchange(ref _shutdownRequested, 1) != 0)
+        {
+            // A shutdown operation is already under way or completed.
+            return;
+        }
+
+        // Serialize against any in-flight lifecycle operation so shutdown can
+        // never race with a concurrent start, stop or restart.
+        await _operationGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_process is not null)
+            {
+                // Graceful stop with the configured grace period and forced
+                // termination fallback — the same mechanism as StopAsync.
+                await StopCoreAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            StopOutputPump();
+            _operationGate.Release();
+        }
+    }
+
     /// <summary>Stops the managed server when running, then starts it again.</summary>
     public async Task RestartAsync(CancellationToken cancellationToken = default)
     {
@@ -132,6 +187,12 @@ public sealed class InferenceServerController : IDisposable
 
         try
         {
+            if (IsShutdownRequested)
+            {
+                EmitClassifiedLog(ServerLogStream.StandardError, "Application shutdown has been requested; the restart request was ignored.", ServerLogCategory.Warning);
+                return;
+            }
+
             if (State is ServerState.Starting or ServerState.Stopping)
             {
                 EmitClassifiedLog(ServerLogStream.StandardError, "The server is transitioning; the restart request was ignored.", ServerLogCategory.Warning);
@@ -158,6 +219,18 @@ public sealed class InferenceServerController : IDisposable
 
     private async Task StartCoreAsync(CancellationToken cancellationToken)
     {
+        // 0. Clean up any managed process left behind by a previous failed
+        // startup (for example a readiness timeout) so recovery via Start or
+        // Restart does not collide with the still-running leftover process.
+        if (_process is not null)
+        {
+            EmitClassifiedLog(
+                ServerLogStream.StandardOutput,
+                "Stopping a managed process left behind by a previous failed startup before launching a new one.",
+                ServerLogCategory.Informational);
+            await StopCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         // 1. Validate configuration, executables, model file and port.
         var validation = _validator.Validate(_settings);
         if (!validation.IsValid)
@@ -314,6 +387,9 @@ public sealed class InferenceServerController : IDisposable
         {
             return;
         }
+
+        // The managed process is gone; the controller no longer owns one.
+        _process = null;
 
         // Unexpected termination while managed: report and enter the failed state.
         EmitClassifiedLog(

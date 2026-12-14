@@ -118,8 +118,11 @@ public sealed partial class DashboardViewModel : ViewModelBase
     /// <summary>Stopping is only meaningful while a transition is in progress.</summary>
     public bool CanStop => CanManageServer && Snapshot.State is ServerState.Starting or ServerState.Running;
 
-    /// <summary>Restart is only meaningful while the server is running.</summary>
-    public bool CanRestart => CanManageServer && Snapshot.State == ServerState.Running;
+    /// <summary>
+    /// Restart is meaningful while the server is running and as a recovery path
+    /// from the failed state; both remain subject to normal start validation.
+    /// </summary>
+    public bool CanRestart => CanManageServer && Snapshot.State is ServerState.Running or ServerState.Failed;
 
     /// <summary>
     /// Plain-language indication of whether the dashboard reflects real or
