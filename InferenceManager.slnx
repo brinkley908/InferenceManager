@@ -2,6 +2,7 @@
   <Project Path="InferenceManager.Core/InferenceManager.Core.csproj" />
   <Project Path="InferenceManager.Infrastructure.Linux/InferenceManager.Infrastructure.Linux.csproj" />
   <Project Path="InferenceManager.Infrastructure.Hardware/InferenceManager.Infrastructure.Hardware.csproj" />
+  <Project Path="InferenceManager.Infrastructure.LlamaCpp/InferenceManager.Infrastructure.LlamaCpp.csproj" />
   <Project Path="InferenceManager.Tests/InferenceManager.Tests.csproj" />
   <Project Path="InferenceManager.UI/InferenceManager.UI.csproj" />
 </Solution>

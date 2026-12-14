@@ -86,24 +86,81 @@
 				</ItemsControl.ItemTemplate>
 			</ItemsControl>
 
-			<!-- Inference-process attribution: still placeholders -->
+			<!-- Inference telemetry parsed from the managed server's real output -->
 			<TextBlock Classes="sectionTitle" Text="Inference process" FontSize="16" />
 			<TextBlock Classes="muted" TextWrapping="Wrap"
 					   Text="{Binding ProcessAttributionText}" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="{Binding InferenceTelemetryStatusText}" />
 			<WrapPanel>
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Generation throughput"
-									  Value="—"
-									  Detail="inference process — not yet instrumented" />
+									  Title="Live generation"
+									  Value="{Binding LiveGenerationText}"
+									  Detail="current in-flight request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Prompt processing"
-									  Value="—"
-									  Detail="inference process — not yet instrumented" />
+									  Title="Live prompt processing"
+									  Value="{Binding LivePromptText}"
+									  Detail="current in-flight request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Active inference slots"
-									  Value="—"
-									  Detail="inference process — not yet instrumented" />
+									  Title="Last request generation"
+									  Value="{Binding GenerationLastRequestText}"
+									  Detail="most recent completed request" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Last request prompt processing"
+									  Value="{Binding PromptLastRequestText}"
+									  Detail="most recent completed request" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Active / configured slots"
+									  Value="{Binding ActiveSlotsText}"
+									  Detail="current server instance" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Context occupancy"
+									  Value="{Binding ContextUtilizationText}"
+									  Detail="last completed request"
+									  Progress="{Binding ContextUtilizationProgress}" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Prefix similarity (LCP)"
+									  Value="{Binding PrefixSimilarityText}"
+									  Detail="last slot selection" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="KV cache utilisation"
+									  Value="{Binding KvCacheText}"
+									  Detail="physical memory" />
+				<controls:MetricCard Margin="0,0,16,16"
+									  Title="Context truncation"
+									  Value="{Binding TruncationText}"
+									  Detail="last completed request" />
 			</WrapPanel>
+			<TextBlock IsVisible="{Binding Slots.Count}" Classes="sectionTitle" Text="Inference slots" FontSize="16" />
+			<ItemsControl ItemsSource="{Binding Slots}">
+				<ItemsControl.ItemsPanel>
+					<ItemsPanelTemplate>
+						<WrapPanel />
+					</ItemsPanelTemplate>
+				</ItemsControl.ItemsPanel>
+				<ItemsControl.ItemTemplate>
+					<DataTemplate x:DataType="vm:SlotTelemetryCardModel">
+						<Border Classes="card" MinWidth="280" Margin="0,0,16,16" Padding="16">
+							<StackPanel Spacing="6">
+								<StackPanel Orientation="Horizontal" Spacing="8">
+									<TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold" />
+									<TextBlock Text="{Binding State}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+								</StackPanel>
+								<Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,8,0,0">
+									<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Context occupancy" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ContextOccupancy}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="Prefix similarity" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PrefixSimilarity}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Truncation" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Truncation}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Classes="muted" Text="{Binding LastRequest}" Margin="0,4,0,4" TextWrapping="Wrap" />
+								</Grid>
+								<ProgressBar Maximum="100" Value="{Binding ContextProgress}" Height="6" />
+							</StackPanel>
+						</Border>
+					</DataTemplate>
+				</ItemsControl.ItemTemplate>
+			</ItemsControl>
 		</StackPanel>
 	</ScrollViewer>
 

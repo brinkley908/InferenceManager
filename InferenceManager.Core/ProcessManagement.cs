@@ -11,10 +11,20 @@ public enum ServerLogStream
 /// A single captured server output line. Secrets must be redacted before the
 /// line reaches any consumer; <see cref="InferenceServerController"/> guarantees this.
 /// </summary>
-public sealed record ServerLogLine(System.DateTimeOffset TimestampUtc, ServerLogStream Stream, string Text)
+public sealed record ServerLogLine(
+    System.DateTimeOffset TimestampUtc,
+    ServerLogStream Stream,
+    string Text,
+    ServerLogCategory Category = ServerLogCategory.Informational)
 {
     public string DisplayText =>
-        $"[{TimestampUtc.ToLocalTime():HH:mm:ss}] [{(Stream == ServerLogStream.StandardError ? "stderr" : "stdout")}] {Text}";
+        $"[{TimestampUtc.ToLocalTime():HH:mm:ss}] [{Stream switch
+        {
+            ServerLogStream.StandardError when Category == ServerLogCategory.Error => "stderr error",
+            ServerLogStream.StandardError when Category == ServerLogCategory.Warning => "stderr warn",
+            ServerLogStream.StandardError => "stderr",
+            _ => "stdout",
+        }}] {Text}";
 }
 
 /// <summary>

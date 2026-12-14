@@ -1,5 +1,6 @@
 using InferenceManager.Core;
 using InferenceManager.Infrastructure.Hardware;
+using InferenceManager.Infrastructure.LlamaCpp;
 
 namespace InferenceManager.UI;
 
@@ -20,6 +21,8 @@ public sealed class AppServices
         Settings = settingsStore.Load();
         ServerController = InferenceRuntimeFactory.CreateController(Settings);
         HardwareMonitor = HardwareFactory.IsSupported ? HardwareFactory.CreateMonitor() : null;
+        InferenceTelemetry = new LlamaCppTelemetrySource();
+        TelemetryCoordinator = new ServerTelemetryCoordinator(ServerController, InferenceTelemetry);
     }
 
     public SettingsStore SettingsStore { get; }
@@ -28,6 +31,17 @@ public sealed class AppServices
 
     /// <summary>Owns the managed inference server lifecycle for this platform.</summary>
     public InferenceServerController ServerController { get; }
+
+    /// <summary>
+    /// Backend-independent live inference telemetry (generation throughput,
+    /// prompt throughput, slots, context occupancy) for the current managed
+    /// server instance. Populated from llama.cpp output; unavailable
+    /// measurements stay null rather than being fabricated.
+    /// </summary>
+    public IServerTelemetrySource InferenceTelemetry { get; }
+
+    /// <summary>Ties telemetry collection to the managed server lifecycle.</summary>
+    public ServerTelemetryCoordinator TelemetryCoordinator { get; }
 
     /// <summary>
     /// Background hardware sampler, or null when the current platform provides

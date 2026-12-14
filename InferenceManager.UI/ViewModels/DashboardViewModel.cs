@@ -35,6 +35,15 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(RestartCommand))]
     private ServerStatusSnapshot _snapshot = ServerStatusSnapshot.Empty;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(GenerationThroughputText),
+        nameof(PromptThroughputText),
+        nameof(ContextUtilizationText),
+        nameof(ContextUtilizationProgress),
+        nameof(ActiveSlotsText))]
+    private InferenceTelemetrySnapshot _inferenceTelemetry = InferenceTelemetrySnapshot.Empty;
+
     private readonly InferenceServerController? _controller;
     private readonly Action<Action> _uiPost;
     private readonly HardwareMonitorService? _hardwareMonitor;
@@ -73,13 +82,15 @@ public sealed partial class DashboardViewModel : ViewModelBase
         InferenceServerController controller,
         Action<Action> uiPost,
         HardwareMonitorService? hardwareMonitor = null,
-        InferenceServerSettings? settings = null)
+        InferenceServerSettings? settings = null,
+        IServerTelemetrySource? telemetry = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _hardwareMonitor = hardwareMonitor;
         _settings = settings;
         _hardwareSnapshot = hardwareMonitor?.Latest;
+        _inferenceTelemetry = telemetry?.Latest ?? InferenceTelemetrySnapshot.Empty;
         if (_hardwareMonitor is not null)
         {
             _hardwareMonitor.Sampled += OnHardwareSampled;
@@ -87,6 +98,10 @@ public sealed partial class DashboardViewModel : ViewModelBase
         if (_settings is not null)
         {
             _settings.PropertyChanged += OnSettingsPropertyChanged;
+        }
+        if (telemetry is not null)
+        {
+            telemetry.TelemetryUpdated += OnTelemetryUpdated;
         }
         _controller.StateChanged += OnControllerStateChanged;
         _controller.LogLineReceived += OnControllerLogLine;
@@ -130,9 +145,23 @@ public sealed partial class DashboardViewModel : ViewModelBase
         ? _settings.LlamaServerPath
         : MetricFormat.OrNotAvailable(Snapshot.SelectedBackendName);
 
-    public string ActiveDriverText => MetricFormat.OrNotAvailable(Snapshot.ActiveDriverName);
+    /// <summary>
+    /// The active GPU driver, taken from real hardware discovery when available
+    /// (loaded kernel module evidence), never fabricated.
+    /// </summary>
+    public string ActiveDriverText =>
+        MetricFormat.OrNotAvailable(_hardwareSnapshot?.Inventory?.Driver?.Description) != MetricFormat.NotAvailable
+            ? _hardwareSnapshot!.Inventory!.Driver!.Description!
+            : MetricFormat.OrNotAvailable(Snapshot.ActiveDriverName);
 
-    public string ApiEndpointText => MetricFormat.OrNotAvailable(Snapshot.ApiEndpoint);
+    /// <summary>
+    /// The API endpoint of the managed server, built from the actual server
+    /// configuration while that server is running; a placeholder otherwise.
+    /// </summary>
+    public string ApiEndpointText =>
+        _settings is not null && Snapshot.State == ServerState.Running
+            ? LaunchCommandBuilder.BuildEndpoint(_settings)
+            : MetricFormat.OrNotAvailable(Snapshot.ApiEndpoint);
 
     /// <summary>Real host hardware telemetry behind the system-wide cards, or null before the first sample.</summary>
     public HardwareSnapshot? HardwareSnapshot => _hardwareSnapshot;
@@ -215,17 +244,43 @@ public sealed partial class DashboardViewModel : ViewModelBase
     public double? CpuUtilizationProgress =>
         _hardwareSnapshot?.CpuUtilizationPercent ?? Snapshot.CpuUtilizationPercent;
 
-    public string GenerationThroughputText => MetricFormat.FormatRate(Snapshot.GenerationTokensPerSecond);
+    /// <summary>
+    /// Generation throughput in tokens per second: the live in-flight rate while
+    /// generation is active, otherwise the most recent completed request's rate.
+    /// Null (placeholder) when neither measurement exists.
+    /// </summary>
+    public string GenerationThroughputText => MetricFormat.FormatRate(
+        InferenceTelemetry.LiveGenerationTokensPerSecond
+        ?? InferenceTelemetry.LastRequestGenerationTokensPerSecond
+        ?? Snapshot.GenerationTokensPerSecond);
 
-    public string PromptThroughputText => MetricFormat.FormatRate(Snapshot.PromptProcessingTokensPerSecond);
+    /// <summary>
+    /// Prompt processing throughput in tokens per second: the live rate while a
+    /// prompt is being processed, otherwise the most recent completed request.
+    /// </summary>
+    public string PromptThroughputText => MetricFormat.FormatRate(
+        InferenceTelemetry.LivePromptProcessingTokensPerSecond
+        ?? InferenceTelemetry.LastRequestPromptProcessingTokensPerSecond
+        ?? Snapshot.PromptProcessingTokensPerSecond);
 
+    /// <summary>
+    /// Context occupancy of the most recently completed request against the
+    /// backend-reported per-slot context capacity.
+    /// </summary>
     public string ContextUtilizationText =>
-        MetricFormat.FormatTokenPair(Snapshot.ContextTokensUsed, Snapshot.ContextTokensCapacity);
+        MetricFormat.FormatTokenPair(
+            InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
+            InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity);
 
     public double? ContextUtilizationProgress => RatioPercent(
-        Snapshot.ContextTokensUsed, Snapshot.ContextTokensCapacity);
+        InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
+        InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity);
 
-    public string ActiveSlotsText => MetricFormat.FormatSlotPair(Snapshot.ActiveSlots, Snapshot.TotalSlots);
+    /// <summary>Slots currently processing a request out of the configured slot count.</summary>
+    public string ActiveSlotsText =>
+        MetricFormat.FormatSlotPair(
+            InferenceTelemetry.ActiveSlots ?? Snapshot.ActiveSlots,
+            InferenceTelemetry.ConfiguredSlots ?? Snapshot.TotalSlots);
 
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task Start()
@@ -281,7 +336,13 @@ public sealed partial class DashboardViewModel : ViewModelBase
             OnPropertyChanged(nameof(SystemMemoryProgress));
             OnPropertyChanged(nameof(CpuUtilizationValue));
             OnPropertyChanged(nameof(CpuUtilizationProgress));
+            OnPropertyChanged(nameof(ActiveDriverText));
         });
+    }
+
+    private void OnTelemetryUpdated(InferenceTelemetrySnapshot snapshot)
+    {
+        _uiPost(() => InferenceTelemetry = snapshot);
     }
 
     private void OnControllerStateChanged(ServerState state)
@@ -289,6 +350,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _uiPost(() =>
         {
             Snapshot = Snapshot with { State = state };
+            OnPropertyChanged(nameof(ApiEndpointText));
             if (state == ServerState.Running)
             {
                 _failureReason = null;
@@ -299,7 +361,9 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     private void OnControllerLogLine(ServerLogLine line)
     {
-        if (line.Stream == ServerLogStream.StandardError)
+        // llama.cpp writes ordinary informational messages and warnings to
+        // stderr; only genuinely error-bearing lines become the "last error".
+        if (line.Category == ServerLogCategory.Error)
         {
             _uiPost(() =>
             {

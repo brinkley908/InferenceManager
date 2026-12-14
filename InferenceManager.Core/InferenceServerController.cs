@@ -76,7 +76,7 @@ public sealed class InferenceServerController : IDisposable
     {
         if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
-            EmitLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the start request was ignored.");
+            EmitClassifiedLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the start request was ignored.", ServerLogCategory.Warning);
             return;
         }
 
@@ -84,7 +84,7 @@ public sealed class InferenceServerController : IDisposable
         {
             if (State is ServerState.Starting or ServerState.Running or ServerState.Stopping)
             {
-                EmitLog(ServerLogStream.StandardError, "The server is already running or transitioning; the start request was ignored.");
+                EmitClassifiedLog(ServerLogStream.StandardError, "The server is already running or transitioning; the start request was ignored.", ServerLogCategory.Warning);
                 return;
             }
 
@@ -101,7 +101,7 @@ public sealed class InferenceServerController : IDisposable
     {
         if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
-            EmitLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the stop request was ignored.");
+            EmitClassifiedLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the stop request was ignored.", ServerLogCategory.Warning);
             return;
         }
 
@@ -109,7 +109,7 @@ public sealed class InferenceServerController : IDisposable
         {
             if (State is not (ServerState.Running or ServerState.Starting))
             {
-                EmitLog(ServerLogStream.StandardOutput, "The server is not running; nothing to stop.");
+                EmitClassifiedLog(ServerLogStream.StandardOutput, "The server is not running; nothing to stop.", ServerLogCategory.Informational);
                 return;
             }
 
@@ -126,7 +126,7 @@ public sealed class InferenceServerController : IDisposable
     {
         if (!await _operationGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
-            EmitLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the restart request was ignored.");
+            EmitClassifiedLog(ServerLogStream.StandardError, "A lifecycle operation is already in progress; the restart request was ignored.", ServerLogCategory.Warning);
             return;
         }
 
@@ -134,7 +134,7 @@ public sealed class InferenceServerController : IDisposable
         {
             if (State is ServerState.Starting or ServerState.Stopping)
             {
-                EmitLog(ServerLogStream.StandardError, "The server is transitioning; the restart request was ignored.");
+                EmitClassifiedLog(ServerLogStream.StandardError, "The server is transitioning; the restart request was ignored.", ServerLogCategory.Warning);
                 return;
             }
 
@@ -143,7 +143,7 @@ public sealed class InferenceServerController : IDisposable
                 await StopCoreAsync(cancellationToken).ConfigureAwait(false);
                 if (State == ServerState.Failed)
                 {
-                    EmitLog(ServerLogStream.StandardError, "Restart aborted because the server could not be stopped.");
+                    EmitClassifiedLog(ServerLogStream.StandardError, "Restart aborted because the server could not be stopped.", ServerLogCategory.Error);
                     return;
                 }
             }
@@ -164,7 +164,7 @@ public sealed class InferenceServerController : IDisposable
         {
             foreach (var issue in validation.Issues)
             {
-                EmitLog(ServerLogStream.StandardError, $"Pre-launch validation failed: {issue}");
+                EmitClassifiedLog(ServerLogStream.StandardError, $"Pre-launch validation failed: {issue}", ServerLogCategory.Error);
             }
 
             SetState(ServerState.Failed);
@@ -175,16 +175,17 @@ public sealed class InferenceServerController : IDisposable
         var external = _externalScanner.ScanRunningInferenceProcesses();
         if (external.Count > 0)
         {
-            EmitLog(
+            EmitClassifiedLog(
                 ServerLogStream.StandardError,
                 $"Detected {external.Count} externally launched inference process(es): " +
                 string.Join(", ", external.Select(info => $"PID {info.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)} ({info.ExecutableName})")) +
-                ". They were not started, modified or stopped by this application.");
+                ". They were not started, modified or stopped by this application.",
+                ServerLogCategory.Warning);
         }
 
         if (IsSimulated)
         {
-            EmitLog(ServerLogStream.StandardOutput, "SIMULATED operation: no real llama-server process is started on this platform.");
+            EmitClassifiedLog(ServerLogStream.StandardOutput, "SIMULATED operation: no real llama-server process is started on this platform.", ServerLogCategory.Informational);
         }
 
         var arguments = LaunchCommandBuilder.BuildArguments(_settings);
@@ -192,9 +193,10 @@ public sealed class InferenceServerController : IDisposable
         var executablePreview = string.IsNullOrWhiteSpace(_settings.LlamaServerPath)
             ? InferenceServerSettings.UnsetExecutablePlaceholder
             : _settings.LlamaServerPath;
-        EmitLog(
+        EmitClassifiedLog(
             ServerLogStream.StandardOutput,
-            $"Launch command: {executablePreview} {string.Join(" ", arguments)}");
+            $"Launch command: {executablePreview} {string.Join(" ", arguments)}",
+            ServerLogCategory.Informational);
 
         SetState(ServerState.Starting);
 
@@ -206,7 +208,7 @@ public sealed class InferenceServerController : IDisposable
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            EmitLog(ServerLogStream.StandardError, $"Failed to launch the server: {e.Message}");
+            EmitClassifiedLog(ServerLogStream.StandardError, $"Failed to launch the server: {e.Message}", ServerLogCategory.Error);
             SetState(ServerState.Failed);
             return;
         }
@@ -224,9 +226,10 @@ public sealed class InferenceServerController : IDisposable
 
             if (process.HasExited)
             {
-                EmitLog(
+                EmitClassifiedLog(
                     ServerLogStream.StandardError,
-                    $"The server process exited during startup with code {process.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} before the API became ready.");
+                    $"The server process exited during startup with code {process.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"} before the API became ready.",
+                    ServerLogCategory.Error);
                 SetState(ServerState.Failed);
                 return;
             }
@@ -238,21 +241,22 @@ public sealed class InferenceServerController : IDisposable
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                EmitLog(ServerLogStream.StandardError, $"Readiness probe error: {e.Message}");
+                EmitClassifiedLog(ServerLogStream.StandardError, $"Readiness probe error: {e.Message}", ServerLogCategory.Warning);
             }
 
             if (ready)
             {
-                EmitLog(ServerLogStream.StandardOutput, $"API ready at {LaunchCommandBuilder.BuildEndpoint(_settings)}.");
+                EmitClassifiedLog(ServerLogStream.StandardOutput, $"API ready at {LaunchCommandBuilder.BuildEndpoint(_settings)}.", ServerLogCategory.Informational);
                 SetState(ServerState.Running);
                 return;
             }
 
             if (stopwatch.Elapsed >= _readinessTimeout)
             {
-                EmitLog(
+                EmitClassifiedLog(
                     ServerLogStream.StandardError,
-                    $"The server API did not become ready within {_readinessTimeout.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} s.");
+                    $"The server API did not become ready within {_readinessTimeout.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} s.",
+                    ServerLogCategory.Error);
                 SetState(ServerState.Failed);
                 return;
             }
@@ -282,7 +286,7 @@ public sealed class InferenceServerController : IDisposable
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            EmitLog(ServerLogStream.StandardError, $"Failed to stop the server: {e.Message}");
+            EmitClassifiedLog(ServerLogStream.StandardError, $"Failed to stop the server: {e.Message}", ServerLogCategory.Error);
             SetState(ServerState.Failed);
             return;
         }
@@ -291,14 +295,15 @@ public sealed class InferenceServerController : IDisposable
 
         if (exitCode.HasValue)
         {
-            EmitLog(
+            EmitClassifiedLog(
                 ServerLogStream.StandardOutput,
-                $"The server stopped with exit code {exitCode.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}.");
+                $"The server stopped with exit code {exitCode.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}.",
+                ServerLogCategory.Informational);
             SetState(ServerState.Stopped);
         }
         else
         {
-            EmitLog(ServerLogStream.StandardError, "The server did not exit within the grace period; it may still be shutting down.");
+            EmitClassifiedLog(ServerLogStream.StandardError, "The server did not exit within the grace period; it may still be shutting down.", ServerLogCategory.Error);
             SetState(ServerState.Failed);
         }
     }
@@ -311,9 +316,10 @@ public sealed class InferenceServerController : IDisposable
         }
 
         // Unexpected termination while managed: report and enter the failed state.
-        EmitLog(
+        EmitClassifiedLog(
             ServerLogStream.StandardError,
-            $"The server process terminated unexpectedly with exit code {exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)}.");
+            $"The server process terminated unexpectedly with exit code {exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture)}.",
+            ServerLogCategory.Error);
         SetState(ServerState.Failed);
     }
 
@@ -335,7 +341,7 @@ public sealed class InferenceServerController : IDisposable
                 }
                 catch (Exception e)
                 {
-                    EmitLog(ServerLogStream.StandardError, $"Server output stream error: {e.Message}");
+                    EmitClassifiedLog(ServerLogStream.StandardError, $"Server output stream error: {e.Message}", ServerLogCategory.Error);
                 }
             },
             CancellationToken.None);
@@ -357,11 +363,25 @@ public sealed class InferenceServerController : IDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Emits a line produced by the managed process. Severity is classified from
+    /// the line content: llama.cpp writes ordinary informational messages to
+    /// stderr, so the stream alone must never imply an error.
+    /// </summary>
     private void EmitLog(ServerLogStream stream, string text)
+    {
+        EmitClassifiedLog(stream, text, ServerLogClassifier.Classify(stream, text));
+    }
+
+    /// <summary>
+    /// Emits a line whose severity this application already knows, such as
+    /// lifecycle notices it generates itself.
+    /// </summary>
+    private void EmitClassifiedLog(ServerLogStream stream, string text, ServerLogCategory category)
     {
         // Secrets are redacted at the single point where log lines are produced,
         // so no consumer can observe the API key.
-        var line = new ServerLogLine(DateTimeOffset.UtcNow, stream, SecretRedactor.Redact(text, _settings.ApiKey));
+        var line = new ServerLogLine(DateTimeOffset.UtcNow, stream, SecretRedactor.Redact(text, _settings.ApiKey), category);
         LogLineReceived?.Invoke(line);
     }
 

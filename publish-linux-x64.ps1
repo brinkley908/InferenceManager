@@ -84,6 +84,7 @@ Write-Host "  [OK] Managed assembly:           $managedAssembly"
 $requiredAssemblies = @(
 	'InferenceManager.Core.dll',
 	'InferenceManager.Infrastructure.Hardware.dll',
+	'InferenceManager.Infrastructure.LlamaCpp.dll',
 	'InferenceManager.Infrastructure.Linux.dll',
 	'Avalonia.dll',
 	'Avalonia.Desktop.dll',
