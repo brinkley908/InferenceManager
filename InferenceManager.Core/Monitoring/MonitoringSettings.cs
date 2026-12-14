@@ -6,14 +6,17 @@ namespace InferenceManager.Core;
 /// <summary>
 /// Overall monitoring configuration preset. Standard preserves the current
 /// monitoring behaviour (everything visible and collected); Performance
-/// disables nonessential monitoring and its background processing; Custom
-/// keeps whatever individual configuration the user has chosen.
+/// disables nonessential monitoring and its background processing; Minimal
+/// disables every optional monitoring source while essential process
+/// supervision remains active; Custom keeps whatever individual
+/// configuration the user has chosen.
 /// </summary>
 public enum MonitoringMode
 {
     Standard = 0,
     Performance = 1,
     Custom = 2,
+    Minimal = 3,
 }
 
 /// <summary>
@@ -79,6 +82,9 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
 
     /// <summary>Smallest permitted hardware sampling interval, matching the sampler's own minimum.</summary>
     public const int MinimumHardwareSamplingIntervalMs = 100;
+
+    /// <summary>Default static hardware inventory refresh interval: 60 seconds.</summary>
+    public const int DefaultHardwareInventoryRefreshIntervalMs = 60000;
 
     /// <summary>Default telemetry display refresh interval: 0 means every update is shown.</summary>
     public const int DefaultTelemetryDisplayRefreshIntervalMs = 0;
@@ -149,6 +155,7 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     private Dictionary<string, Dictionary<MonitoringMetric, MonitoringMetricPreference>> _gpuMetricPreferences = new();
     private MonitoringMode _mode = MonitoringMode.Standard;
     private int _hardwareSamplingIntervalMs = DefaultHardwareSamplingIntervalMs;
+    private int _hardwareInventoryRefreshIntervalMs = DefaultHardwareInventoryRefreshIntervalMs;
     private int _telemetryDisplayRefreshIntervalMs = DefaultTelemetryDisplayRefreshIntervalMs;
     private bool _enableLiveLogViewer = true;
 
@@ -169,6 +176,18 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     {
         get => Volatile.Read(ref _hardwareSamplingIntervalMs);
         set => Set(ref _hardwareSamplingIntervalMs, Math.Max(MinimumHardwareSamplingIntervalMs, value));
+    }
+
+    /// <summary>
+    /// Static hardware inventory refresh interval in milliseconds. Inventory
+    /// discovery (host identity, GPU information, driver information) is cached
+    /// and only repeated when the cache expires or the user requests a manual
+    /// refresh; live measurements are never cached.
+    /// </summary>
+    public int HardwareInventoryRefreshIntervalMs
+    {
+        get => Volatile.Read(ref _hardwareInventoryRefreshIntervalMs);
+        set => Set(ref _hardwareInventoryRefreshIntervalMs, Math.Max(MinimumHardwareSamplingIntervalMs, value));
     }
 
     /// <summary>
@@ -267,12 +286,107 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Stable configuration key for a discovered GPU: the PCI device identifier
-    /// when known, otherwise the enumeration index. Keys survive GPU reordering
-    /// across reboots when the device id is available.
+    /// Stable configuration key for a discovered GPU: the GPU UUID when known,
+    /// then the PCI bus address, otherwise the enumeration index. UUIDs are the
+    /// only identifier that stays unique across two physically identical cards,
+    /// so they give each card independent monitoring preferences.
     /// </summary>
-    public static string StableKey(string? deviceId, int index) =>
-        string.IsNullOrWhiteSpace(deviceId) ? "index:" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) : deviceId.Trim();
+    public static string StableKey(string? uuid, string? deviceId, int index)
+    {
+        if (!string.IsNullOrWhiteSpace(uuid))
+        {
+            return uuid.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(deviceId))
+        {
+            return deviceId.Trim();
+        }
+
+        return "index:" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Legacy two-argument form retained for compatibility: resolves to the PCI
+    /// bus address when known, otherwise the enumeration index.
+    /// </summary>
+    public static string StableKey(string? deviceId, int index) => StableKey(null, deviceId, index);
+
+    /// <summary>
+    /// Migrates legacy per-GPU preference entries to the current UUID-based
+    /// stable keys once a hardware inventory has been discovered.
+    /// Migration is deliberately conservative: an entry is moved only when it
+    /// resolves unambiguously to exactly one discovered GPU (a PCI bus address
+    /// or enumeration index key belonging to one card). Keys that could belong
+    /// to more than one identical card — for example device-type identifiers —
+    /// are left untouched rather than silently assigned to the wrong GPU.
+    /// </summary>
+    /// <returns>Number of preference entries migrated to a new key.</returns>
+    public int MigrateGpuPreferences(IReadOnlyList<GpuInventoryInfo>? discoveredGpus)
+    {
+        if (discoveredGpus is null || discoveredGpus.Count == 0)
+        {
+            return 0;
+        }
+
+        var migrated = 0;
+        lock (_gate)
+        {
+            foreach (var legacyKey in _gpuMetricPreferences.Keys.ToList())
+            {
+                var matches = discoveredGpus.Count(gpu => MatchesLegacyKey(legacyKey, gpu));
+                if (matches != 1)
+                {
+                    // Ambiguous or unknown: never guess which GPU a key belonged to.
+                    continue;
+                }
+
+                var target = discoveredGpus.First(gpu => MatchesLegacyKey(legacyKey, gpu));
+                var newKey = StableKey(target.Uuid, target.DeviceId, target.Index);
+                if (newKey == legacyKey)
+                {
+                    continue; // Already the current stable key.
+                }
+
+                var overrides = _gpuMetricPreferences[legacyKey];
+                _gpuMetricPreferences.Remove(legacyKey);
+
+                if (!_gpuMetricPreferences.TryGetValue(newKey, out var existing))
+                {
+                    _gpuMetricPreferences[newKey] = overrides;
+                }
+                else
+                {
+                    // Merge without overwriting entries that already exist for the target GPU.
+                    foreach (var (metric, preference) in overrides)
+                    {
+                        existing.TryAdd(metric, preference);
+                    }
+                }
+
+                migrated++;
+            }
+        }
+
+        if (migrated > 0)
+        {
+            RaiseMetricsChanged();
+        }
+
+        return migrated;
+    }
+
+    private static bool MatchesLegacyKey(string key, GpuInventoryInfo gpu)
+    {
+        if (key.StartsWith("index:", StringComparison.Ordinal)
+            && int.TryParse(key.Substring("index:".Length), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var index))
+        {
+            return gpu.Index == index;
+        }
+
+        return (!string.IsNullOrWhiteSpace(gpu.Uuid) && key == gpu.Uuid.Trim())
+            || (!string.IsNullOrWhiteSpace(gpu.DeviceId) && key == gpu.DeviceId.Trim());
+    }
 
     // ---- Per-GPU metric state ----
 
@@ -363,13 +477,15 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     /// <summary>
     /// True when at least one GPU metric must be collected, meaning the shared
     /// GPU data source (nvidia-smi query and inventory discovery) has to keep
-    /// running. A source is only stopped when no enabled metric needs it.
+    /// running. A source is only stopped when no enabled metric needs it; in
+    /// Minimal mode the GPU source is suspended unconditionally.
     /// </summary>
-    public bool IsGpuSourceNeeded => GpuMetrics.Any(metric => GetState(metric) != MonitoringMetricState.Disabled)
-        || GpuMetricPreferences.Values.Any(overrides => overrides.Values.Any(preference => preference.State != MonitoringMetricState.Disabled));
+    public bool IsGpuSourceNeeded => Mode != MonitoringMode.Minimal
+        && (GpuMetrics.Any(metric => GetState(metric) != MonitoringMetricState.Disabled)
+            || GpuMetricPreferences.Values.Any(overrides => overrides.Values.Any(preference => preference.State != MonitoringMetricState.Disabled)));
 
     /// <summary>True when at least one telemetry-derived metric is still collected.</summary>
-    public bool IsAnyTelemetryCollecting => TelemetryMetrics.Any(IsCollecting);
+    public bool IsAnyTelemetryCollecting => Mode != MonitoringMode.Minimal && TelemetryMetrics.Any(IsCollecting);
 
     /// <summary>Applies a preset mode to the individual metric preferences.</summary>
     public void ApplyMode(MonitoringMode mode)
@@ -385,6 +501,27 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
                 lock (_gate)
                 {
                     foreach (var metric in NonEssentialMetrics)
+                    {
+                        _metricPreferences[metric] = new MonitoringMetricPreference
+                        {
+                            State = MonitoringMetricState.Disabled,
+                            Unreliable = false,
+                        };
+                    }
+                }
+
+                EnableLiveLogViewer = false;
+                RaiseMetricsChanged();
+                break;
+
+            case MonitoringMode.Minimal:
+                // Suspend every optional monitoring source: all metrics are
+                // disabled and live log viewer updates stop. Essential process
+                // supervision (state changes, error detection, graceful
+                // shutdown, output draining) is unaffected.
+                lock (_gate)
+                {
+                    foreach (var metric in AllMetrics)
                     {
                         _metricPreferences[metric] = new MonitoringMetricPreference
                         {
@@ -414,12 +551,14 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         }
 
         _hardwareSamplingIntervalMs = DefaultHardwareSamplingIntervalMs;
+        _hardwareInventoryRefreshIntervalMs = DefaultHardwareInventoryRefreshIntervalMs;
         _telemetryDisplayRefreshIntervalMs = DefaultTelemetryDisplayRefreshIntervalMs;
         _enableLiveLogViewer = true;
         _mode = MonitoringMode.Standard;
 
         RaiseMetricsChanged();
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HardwareSamplingIntervalMs)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HardwareInventoryRefreshIntervalMs)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TelemetryDisplayRefreshIntervalMs)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EnableLiveLogViewer)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Mode)));

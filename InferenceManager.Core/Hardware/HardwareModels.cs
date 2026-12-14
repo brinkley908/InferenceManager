@@ -22,6 +22,15 @@ public sealed record GpuInventoryInfo
     /// <summary>Marketing name, e.g. "NVIDIA GeForce RTX 4070".</summary>
     public string? Name { get; init; }
 
+    /// <summary>
+    /// Globally unique GPU UUID reported by the driver (e.g.
+    /// "GPU-3fb5..."), when available. This is the preferred basis for stable
+    /// per-GPU configuration keys: unlike the marketing name or the device
+    /// type, it uniquely identifies one physical card even when two identical
+    /// GPUs are installed.
+    /// </summary>
+    public string? Uuid { get; init; }
+
     /// <summary>Device identifier, e.g. the PCI bus id "0000:01:00.0".</summary>
     public string? DeviceId { get; init; }
 
@@ -103,6 +112,9 @@ public sealed record GpuDisplayInfo
     public int Index { get; init; }
 
     public string? Name { get; init; }
+
+    /// <summary>Driver-reported GPU UUID, when available; the preferred stable key basis.</summary>
+    public string? Uuid { get; init; }
 
     public string? DeviceId { get; init; }
 

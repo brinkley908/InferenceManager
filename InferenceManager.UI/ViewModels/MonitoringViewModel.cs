@@ -434,7 +434,7 @@ public sealed partial class GpuCardModel : ViewModelBase
 
     public void UpdateFrom(GpuDisplayInfo gpu)
     {
-        _stableKey = MonitoringSettings.StableKey(gpu.DeviceId, gpu.Index);
+        _stableKey = MonitoringSettings.StableKey(gpu.Uuid, gpu.DeviceId, gpu.Index);
         var name = MetricFormat.OrNotAvailable(gpu.Name);
         Title = "GPU " + gpu.Index + " — " + name;
 

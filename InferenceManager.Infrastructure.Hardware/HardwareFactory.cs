@@ -20,18 +20,31 @@ public static class HardwareFactory
         OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
     public static IHardwareInventoryProvider CreateInventoryProvider()
+        => CreateInventoryProvider(refreshInterval: null);
+
+    /// <summary>
+    /// Creates the caching inventory provider with a configurable refresh
+    /// interval. Static hardware discovery (host identity, GPU information,
+    /// driver information) is cached and only repeated when the cache expires
+    /// or a manual refresh is requested — live sampling never repeats it.
+    /// </summary>
+    public static IHardwareInventoryProvider CreateInventoryProvider(TimeSpan? refreshInterval)
     {
+        IHardwareInventoryProvider platform;
         if (OperatingSystem.IsLinux())
         {
-            return new LinuxHardwareInventoryProvider();
+            platform = new LinuxHardwareInventoryProvider();
         }
-
-        if (OperatingSystem.IsWindows())
+        else if (OperatingSystem.IsWindows())
         {
-            return new WindowsHardwareInventoryProvider();
+            platform = new WindowsHardwareInventoryProvider();
+        }
+        else
+        {
+            throw new PlatformNotSupportedException("Hardware discovery is not supported on this platform.");
         }
 
-        throw new PlatformNotSupportedException("Hardware discovery is not supported on this platform.");
+        return new CachingHardwareInventoryProvider(platform, refreshInterval);
     }
 
     public static IGpuMetricsReader CreateGpuMetricsReader()
@@ -57,8 +70,12 @@ public static class HardwareFactory
 
     public static HardwareMonitorService CreateMonitor(TimeSpan? interval = null, MonitoringSettings? monitoringSettings = null)
     {
+        var inventoryRefresh = monitoringSettings is null
+            ? (TimeSpan?)null
+            : TimeSpan.FromMilliseconds(monitoringSettings.HardwareInventoryRefreshIntervalMs);
+
         return new HardwareMonitorService(
-            CreateInventoryProvider(),
+            CreateInventoryProvider(inventoryRefresh),
             CreateGpuMetricsReader(),
             CreateHostResourceReader(),
             interval,

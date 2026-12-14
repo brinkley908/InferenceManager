@@ -90,6 +90,7 @@ public static class GpuStatusMerger
             {
                 Index = sample.Index,
                 Name = gpu?.Name,
+                Uuid = gpu?.Uuid,
                 DeviceId = gpu?.DeviceId,
                 DedicatedMemoryBytes = gpu?.DedicatedMemoryBytes,
                 Sample = sample,

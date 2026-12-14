@@ -59,10 +59,12 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     {
         MonitoringMode.Standard,
         MonitoringMode.Performance,
+        MonitoringMode.Minimal,
         MonitoringMode.Custom,
     };
 
     private readonly HashSet<string> _registeredGpuKeys = new();
+    private bool _gpuMigrationAttempted;
 
     [ObservableProperty]
     private MonitoringMode _monitoringMode;
@@ -144,10 +146,18 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             return;
         }
 
+        // Migrate legacy per-GPU preference keys once, against the first
+        // discovered inventory. Ambiguous keys are left untouched.
+        if (!_gpuMigrationAttempted)
+        {
+            _gpuMigrationAttempted = true;
+            _services.Settings.Monitoring.MigrateGpuPreferences(inventory.Gpus);
+        }
+
         var added = false;
         foreach (var gpu in inventory.Gpus)
         {
-            var key = MonitoringSettings.StableKey(gpu.DeviceId, gpu.Index);
+            var key = MonitoringSettings.StableKey(gpu.Uuid, gpu.DeviceId, gpu.Index);
             if (_registeredGpuKeys.Add(key))
             {
                 _gpuNames[key] = MetricFormat.OrNotAvailable(gpu.Name);

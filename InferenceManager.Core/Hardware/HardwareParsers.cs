@@ -21,7 +21,7 @@ public static class HardwareParsers
     /// </summary>
     public static class NvidiaSmiQueries
     {
-        public const string Inventory = "index,name,pci.bus_id,memory.total";
+        public const string Inventory = "index,uuid,name,pci.bus_id,memory.total";
         public const string DriverVersion = "driver_version";
         public const string Metrics = "index,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed";
     }
@@ -87,9 +87,12 @@ public static class HardwareParsers
 
     /// <summary>
     /// Parses nvidia-smi inventory output produced with
-    /// --query-gpu=index,name,pci.bus_id,memory.total (csv,noheader,nounits).
-    /// Memory is reported in MiB and converted to bytes. Missing or
-    /// unsupported values become null rather than fabricated numbers.
+    /// --query-gpu=index,uuid,name,pci.bus_id,memory.total
+    /// (csv,noheader,nounits). Five-field rows carry the GPU UUID; four-field
+    /// rows (the layout used before UUIDs were requested) are still accepted so
+    /// persisted fixtures and older drivers keep working. Memory is reported in
+    /// MiB and converted to bytes. Missing or unsupported values become null
+    /// rather than fabricated numbers.
     /// </summary>
     public static IReadOnlyList<GpuInventoryInfo> ParseGpuInventory(string? csv)
     {
@@ -97,16 +100,25 @@ public static class HardwareParsers
 
         foreach (var fields in ParseCsvRows(csv))
         {
+            // Current layout: index,uuid,name,pci.bus_id,memory.total
+            // Legacy layout:  index,name,pci.bus_id,memory.total
+            var hasUuidColumn = fields.Length >= 5;
+            var nameColumn = hasUuidColumn ? 2 : 1;
+            var busColumn = hasUuidColumn ? 3 : 2;
+            var memoryColumn = hasUuidColumn ? 4 : 3;
+
             var index = ParseOptionalInt(Field(fields, 0)) ?? gpus.Count;
-            var name = NullIfUnusable(Field(fields, 1));
-            var deviceId = NullIfUnusable(Field(fields, 2));
-            var memoryMiB = ParseOptionalDouble(Field(fields, 3));
+            var uuid = hasUuidColumn ? NullIfUnusable(Field(fields, 1)) : null;
+            var name = NullIfUnusable(Field(fields, nameColumn));
+            var deviceId = NullIfUnusable(Field(fields, busColumn));
+            var memoryMiB = ParseOptionalDouble(Field(fields, memoryColumn));
             var memoryBytes = memoryMiB.HasValue ? (long?)(memoryMiB.Value * 1024 * 1024) : null;
 
             gpus.Add(new GpuInventoryInfo
             {
                 Index = index,
                 Name = name,
+                Uuid = uuid,
                 DeviceId = deviceId,
                 DedicatedMemoryBytes = memoryBytes,
             });

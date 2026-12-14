@@ -29,6 +29,7 @@ public static class MonitoringMetricNames
     {
         MonitoringMode.Standard => "Standard — current monitoring behaviour",
         MonitoringMode.Performance => "Performance — nonessential monitoring disabled",
+        MonitoringMode.Minimal => "Minimal — all optional monitoring suspended",
         MonitoringMode.Custom => "Custom — individual configuration",
         _ => mode.ToString(),
     };
