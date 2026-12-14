@@ -26,16 +26,19 @@ public sealed class HardwareMonitorService : IDisposable
     private HostInventory? _lastInventory;
     private HardwareSnapshot? _latest;
     private int _disposed;
+    private long _intervalTicks;
 
     public HardwareMonitorService(
         IHardwareInventoryProvider inventoryProvider,
         IGpuMetricsReader gpuMetricsReader,
         IHostResourceReader hostResourceReader,
-        TimeSpan? interval = null)
+        TimeSpan? interval = null,
+        MonitoringSettings? monitoringSettings = null)
     {
         _inventoryProvider = inventoryProvider ?? throw new ArgumentNullException(nameof(inventoryProvider));
         _gpuMetricsReader = gpuMetricsReader ?? throw new ArgumentNullException(nameof(gpuMetricsReader));
         _hostResourceReader = hostResourceReader ?? throw new ArgumentNullException(nameof(hostResourceReader));
+        _monitoringSettings = monitoringSettings;
 
         var resolved = interval ?? DefaultInterval;
         if (resolved < MinimumInterval)
@@ -43,11 +46,29 @@ public sealed class HardwareMonitorService : IDisposable
             throw new ArgumentOutOfRangeException(nameof(interval), $"Monitoring interval must be at least {MinimumInterval.TotalMilliseconds:N0} ms.");
         }
 
-        Interval = resolved;
+        _intervalTicks = resolved.Ticks;
     }
 
-    /// <summary>Configurable polling interval between samples.</summary>
-    public TimeSpan Interval { get; }
+    /// <summary>
+    /// Polling interval between samples. Changing it takes effect from the next
+    /// sampling tick without restarting the service.
+    /// </summary>
+    public TimeSpan Interval
+    {
+        get => TimeSpan.FromTicks(Volatile.Read(ref _intervalTicks));
+        set
+        {
+            if (value < MinimumInterval)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), $"Monitoring interval must be at least {MinimumInterval.TotalMilliseconds:N0} ms.");
+            }
+
+            Volatile.Write(ref _intervalTicks, value.Ticks);
+        }
+    }
+
+    /// <summary>User monitoring preferences controlling which sources are sampled.</summary>
+    private readonly MonitoringSettings? _monitoringSettings;
 
     /// <summary>The most recent snapshot, or null before the first successful tick.</summary>
     public HardwareSnapshot? Latest
@@ -154,50 +175,67 @@ public sealed class HardwareMonitorService : IDisposable
     {
         var errors = new List<string>();
 
+        // Only query sources that at least one enabled metric needs; a source is
+        // never queried twice per tick and never queried when all of its metrics
+        // are disabled. Null monitoring settings mean "collect everything".
+        var needsInventory = _monitoringSettings is null || _monitoringSettings.IsGpuSourceNeeded;
+        var needsHostResources = _monitoringSettings is null
+            || _monitoringSettings.IsCollecting(MonitoringMetric.CpuUtilization)
+            || _monitoringSettings.IsCollecting(MonitoringMetric.SystemMemory);
+
         // Discovery is cheap relative to the interval and keeps GPU identity fresh
         // even if devices change; failures keep the last known inventory.
-        try
+        if (needsInventory)
         {
-            var inventory = await _inventoryProvider.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-            lock (_gate)
+            try
             {
-                _lastInventory = inventory;
+                var inventory = await _inventoryProvider.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    _lastInventory = inventory;
+                }
             }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception e)
-        {
-            errors.Add($"hardware discovery: {e.Message}");
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                errors.Add($"hardware discovery: {e.Message}");
+            }
         }
 
         IReadOnlyList<GpuLiveSample> samples = Array.Empty<GpuLiveSample>();
-        try
+        if (needsInventory)
         {
-            samples = await _gpuMetricsReader.ReadGpuSamplesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception e)
-        {
-            errors.Add($"GPU metrics: {e.Message}");
+            try
+            {
+                samples = await _gpuMetricsReader.ReadGpuSamplesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                errors.Add($"GPU metrics: {e.Message}");
+            }
         }
 
         CpuTimeSnapshot? cpuTimes = null;
         MemoryUsage? memory = null;
-        try
+        if (needsHostResources)
         {
-            var host = _hostResourceReader.Read();
-            cpuTimes = host.CpuTimes;
-            memory = host.Memory;
-        }
-        catch (Exception e)
-        {
-            errors.Add($"host resources: {e.Message}");
+            try
+            {
+                var host = _hostResourceReader.Read();
+                cpuTimes = host.CpuTimes;
+                memory = host.Memory;
+            }
+            catch (Exception e)
+            {
+                errors.Add($"host resources: {e.Message}");
+            }
         }
 
         return BuildSnapshot(

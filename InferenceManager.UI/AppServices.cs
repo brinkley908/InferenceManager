@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using InferenceManager.Core;
 using InferenceManager.Infrastructure.Hardware;
 using InferenceManager.Infrastructure.LlamaCpp;
@@ -20,9 +21,23 @@ public sealed class AppServices : IDisposable
         SettingsStore = settingsStore;
         Settings = settingsStore.Load();
         ServerController = InferenceRuntimeFactory.CreateController(Settings);
-        HardwareMonitor = HardwareFactory.IsSupported ? HardwareFactory.CreateMonitor() : null;
+        HardwareMonitor = HardwareFactory.IsSupported
+            ? HardwareFactory.CreateMonitor(TimeSpan.FromMilliseconds(Settings.Monitoring.HardwareSamplingIntervalMs), Settings.Monitoring)
+            : null;
         InferenceTelemetry = new LlamaCppTelemetrySource();
-        TelemetryCoordinator = new ServerTelemetryCoordinator(ServerController, InferenceTelemetry);
+        TelemetryCoordinator = new ServerTelemetryCoordinator(ServerController, InferenceTelemetry, Settings.Monitoring);
+
+        // Sampling interval changes take effect immediately, without restarting
+        // anything: the monitor reads its interval on every tick.
+        Settings.Monitoring.PropertyChanged += OnMonitoringPropertyChanged;
+    }
+
+    private void OnMonitoringPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MonitoringSettings.HardwareSamplingIntervalMs))
+        {
+            HardwareMonitor?.Interval = TimeSpan.FromMilliseconds(Settings.Monitoring.HardwareSamplingIntervalMs);
+        }
     }
 
     public SettingsStore SettingsStore { get; }
@@ -57,6 +72,7 @@ public sealed class AppServices : IDisposable
     /// </summary>
     public void Dispose()
     {
+        Settings.Monitoring.PropertyChanged -= OnMonitoringPropertyChanged;
         TelemetryCoordinator.Dispose();
         HardwareMonitor?.Dispose();
         InferenceTelemetry.Dispose();

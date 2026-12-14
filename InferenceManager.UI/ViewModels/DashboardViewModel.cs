@@ -48,8 +48,10 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private readonly Action<Action> _uiPost;
     private readonly HardwareMonitorService? _hardwareMonitor;
     private readonly InferenceServerSettings? _settings;
+    private readonly MonitoringSettings _monitoringSettings;
     private string? _failureReason;
     private HardwareSnapshot? _hardwareSnapshot;
+    private long _lastTelemetryRefreshUtcTicks;
 
     /// <summary>Server control is disabled until a controller is supplied.</summary>
     public bool CanManageServer => _controller is not null;
@@ -57,6 +59,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     public DashboardViewModel()
     {
         _uiPost = static action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
+        _monitoringSettings = new MonitoringSettings();
     }
 
     public DashboardViewModel(InferenceServerController controller)
@@ -89,6 +92,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _hardwareMonitor = hardwareMonitor;
         _settings = settings;
+        _monitoringSettings = settings?.Monitoring ?? new MonitoringSettings();
         _hardwareSnapshot = hardwareMonitor?.Latest;
         _inferenceTelemetry = telemetry?.Latest ?? InferenceTelemetrySnapshot.Empty;
         if (_hardwareMonitor is not null)
@@ -99,6 +103,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         {
             _settings.PropertyChanged += OnSettingsPropertyChanged;
         }
+
+        _monitoringSettings.MetricsChanged += OnMonitoringMetricsChanged;
         if (telemetry is not null)
         {
             telemetry.TelemetryUpdated += OnTelemetryUpdated;
@@ -106,6 +112,36 @@ public sealed partial class DashboardViewModel : ViewModelBase
         _controller.StateChanged += OnControllerStateChanged;
         _controller.LogLineReceived += OnControllerLogLine;
     }
+
+    // ---- Monitoring visibility preferences (hidden/disabled cards collapse) ----
+
+    public bool IsCpuUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.CpuUtilization);
+
+    public bool IsSystemMemoryVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SystemMemory);
+
+    public bool IsGpuUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.GpuUtilization);
+
+    public bool IsGpuMemoryVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.GpuMemory);
+
+    public bool IsGenerationThroughputVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.GenerationThroughput);
+
+    public bool IsPromptThroughputVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.PromptProcessingThroughput);
+
+    public bool IsContextUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.ContextUtilization);
+
+    public bool IsSlotActivityVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SlotActivity);
+
+    private void OnMonitoringMetricsChanged() => _uiPost(() =>
+    {
+        OnPropertyChanged(nameof(IsCpuUtilizationVisible));
+        OnPropertyChanged(nameof(IsSystemMemoryVisible));
+        OnPropertyChanged(nameof(IsGpuUtilizationVisible));
+        OnPropertyChanged(nameof(IsGpuMemoryVisible));
+        OnPropertyChanged(nameof(IsGenerationThroughputVisible));
+        OnPropertyChanged(nameof(IsPromptThroughputVisible));
+        OnPropertyChanged(nameof(IsContextUtilizationVisible));
+        OnPropertyChanged(nameof(IsSlotActivityVisible));
+    });
 
     public bool IsRunning => Snapshot.State == ServerState.Running;
 
@@ -345,6 +381,20 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     private void OnTelemetryUpdated(InferenceTelemetrySnapshot snapshot)
     {
+        // Optional telemetry display refresh throttling: 0 (the default) shows
+        // every update immediately, preserving the historical behaviour.
+        var intervalMs = _monitoringSettings.TelemetryDisplayRefreshIntervalMs;
+        if (intervalMs > 0)
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastTelemetryRefreshUtcTicks < intervalMs)
+            {
+                return;
+            }
+
+            _lastTelemetryRefreshUtcTicks = now;
+        }
+
         _uiPost(() => InferenceTelemetry = snapshot);
     }
 

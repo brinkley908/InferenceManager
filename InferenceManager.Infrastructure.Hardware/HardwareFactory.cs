@@ -55,12 +55,13 @@ public static class HardwareFactory
         throw new PlatformNotSupportedException("Host resource reading is not supported on this platform.");
     }
 
-    public static HardwareMonitorService CreateMonitor(TimeSpan? interval = null)
+    public static HardwareMonitorService CreateMonitor(TimeSpan? interval = null, MonitoringSettings? monitoringSettings = null)
     {
         return new HardwareMonitorService(
             CreateInventoryProvider(),
             CreateGpuMetricsReader(),
             CreateHostResourceReader(),
-            interval);
+            interval,
+            monitoringSettings);
     }
 }

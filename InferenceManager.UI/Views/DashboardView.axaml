@@ -52,42 +52,50 @@
 				</Grid>
 			</Border>
 
-			<!-- Live metrics -->
+			<!-- Live metrics (visibility follows the monitoring settings) -->
 			<WrapPanel>
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="GPU utilisation"
-									  Value="{Binding GpuUtilizationValue}"
-									  Progress="{Binding GpuUtilizationProgress}" />
+								  IsVisible="{Binding IsGpuUtilizationVisible}"
+								  Title="GPU utilisation"
+								  Value="{Binding GpuUtilizationValue}"
+								  Progress="{Binding GpuUtilizationProgress}" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="GPU memory"
-									  Value="{Binding GpuMemoryValue}"
-									  Progress="{Binding GpuMemoryProgress}"
-									  Detail="Used / total" />
+								  IsVisible="{Binding IsGpuMemoryVisible}"
+								  Title="GPU memory"
+								  Value="{Binding GpuMemoryValue}"
+								  Progress="{Binding GpuMemoryProgress}"
+								  Detail="Used / total" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="System memory"
-									  Value="{Binding SystemMemoryValue}"
-									  Progress="{Binding SystemMemoryProgress}"
-									  Detail="Used / total" />
+								  IsVisible="{Binding IsSystemMemoryVisible}"
+								  Title="System memory"
+								  Value="{Binding SystemMemoryValue}"
+								  Progress="{Binding SystemMemoryProgress}"
+								  Detail="Used / total" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="CPU utilisation"
-									  Value="{Binding CpuUtilizationValue}"
-									  Progress="{Binding CpuUtilizationProgress}" />
+								  IsVisible="{Binding IsCpuUtilizationVisible}"
+								  Title="CPU utilisation"
+								  Value="{Binding CpuUtilizationValue}"
+								  Progress="{Binding CpuUtilizationProgress}" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Generation throughput"
-									  Value="{Binding GenerationThroughputText}"
-									  Detail="tokens per second" />
+								  IsVisible="{Binding IsGenerationThroughputVisible}"
+								  Title="Generation throughput"
+								  Value="{Binding GenerationThroughputText}"
+								  Detail="tokens per second" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Prompt processing"
-									  Value="{Binding PromptThroughputText}"
-									  Detail="tokens per second" />
+								  IsVisible="{Binding IsPromptThroughputVisible}"
+								  Title="Prompt processing"
+								  Value="{Binding PromptThroughputText}"
+								  Detail="tokens per second" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Context utilisation"
-									  Value="{Binding ContextUtilizationText}"
-									  Progress="{Binding ContextUtilizationProgress}" />
+								  IsVisible="{Binding IsContextUtilizationVisible}"
+								  Title="Context utilisation"
+								  Value="{Binding ContextUtilizationText}"
+								  Progress="{Binding ContextUtilizationProgress}" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Active inference slots"
-									  Value="{Binding ActiveSlotsText}"
-									  Detail="active / configured" />
+								  IsVisible="{Binding IsSlotActivityVisible}"
+								  Title="Active inference slots"
+								  Value="{Binding ActiveSlotsText}"
+								  Detail="active / configured" />
 			</WrapPanel>
 		</StackPanel>
 	</ScrollViewer>

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -33,6 +34,173 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         LoadFromSettings();
         RefreshDerivedText();
         _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
+
+        RebuildMonitoringRows();
+        _services.Settings.Monitoring.MetricsChanged += OnMonitoringMetricsChanged;
+
+        // Per-GPU monitoring rows appear as soon as GPUs are discovered; the
+        // stable hardware identifier (PCI device id) keys the configuration,
+        // never the enumeration index, wherever it is available.
+        if (_services.HardwareMonitor is not null)
+        {
+            _services.HardwareMonitor.Sampled += OnHardwareSampledForMonitoringRows;
+            if (_services.HardwareMonitor.Latest is { } latest)
+            {
+                RegisterDiscoveredGpus(latest);
+            }
+        }
+    }
+
+    /// <summary>Rows for the Monitoring settings section: global metric preferences plus per-GPU overrides.</summary>
+    public ObservableCollection<MonitoringMetricRowModel> MonitoringMetricRows { get; } = new();
+
+    /// <summary>All monitoring presets, for the mode selector.</summary>
+    public IReadOnlyList<MonitoringMode> MonitoringModes { get; } = new[]
+    {
+        MonitoringMode.Standard,
+        MonitoringMode.Performance,
+        MonitoringMode.Custom,
+    };
+
+    private readonly HashSet<string> _registeredGpuKeys = new();
+
+    [ObservableProperty]
+    private MonitoringMode _monitoringMode;
+
+    [ObservableProperty]
+    private int _monitoringHardwareSamplingIntervalMs;
+
+    [ObservableProperty]
+    private int _monitoringTelemetryDisplayRefreshIntervalMs;
+
+    [ObservableProperty]
+    private bool _enableLiveLogViewer;
+
+    partial void OnMonitoringModeChanged(MonitoringMode value)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _services.Settings.Monitoring.ApplyMode(value);
+        StatusText = "Monitoring mode changed — takes effect immediately (save to persist)";
+    }
+
+    partial void OnMonitoringHardwareSamplingIntervalMsChanged(int value)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _services.Settings.Monitoring.HardwareSamplingIntervalMs = value;
+        StatusText = "Unsaved changes";
+    }
+
+    partial void OnMonitoringTelemetryDisplayRefreshIntervalMsChanged(int value)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _services.Settings.Monitoring.TelemetryDisplayRefreshIntervalMs = value;
+        StatusText = "Unsaved changes";
+    }
+
+    partial void OnEnableLiveLogViewerChanged(bool value)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _services.Settings.Monitoring.EnableLiveLogViewer = value;
+        StatusText = "Unsaved changes";
+    }
+
+    [RelayCommand]
+    private void ResetMonitoring()
+    {
+        _services.Settings.Monitoring.ResetToDefaults();
+        StatusText = "Monitoring settings reset to defaults (save to persist)";
+    }
+
+    private static readonly Action<Action> UiPost = static action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
+
+    private void OnMonitoringMetricsChanged() => UiPost(RebuildMonitoringRows);
+
+    private void OnHardwareSampledForMonitoringRows(HardwareSnapshot snapshot)
+    {
+        // Hardware sampling runs on a background thread: marshal to the UI thread.
+        UiPost(() => RegisterDiscoveredGpus(snapshot));
+    }
+
+    private void RegisterDiscoveredGpus(HardwareSnapshot? snapshot)
+    {
+        if (snapshot?.Inventory is not { } inventory || inventory.Gpus.Count == 0)
+        {
+            return;
+        }
+
+        var added = false;
+        foreach (var gpu in inventory.Gpus)
+        {
+            var key = MonitoringSettings.StableKey(gpu.DeviceId, gpu.Index);
+            if (_registeredGpuKeys.Add(key))
+            {
+                _gpuNames[key] = MetricFormat.OrNotAvailable(gpu.Name);
+                added = true;
+            }
+        }
+
+        if (added)
+        {
+            RebuildMonitoringRows();
+        }
+    }
+
+    private readonly Dictionary<string, string> _gpuNames = new();
+
+    private void RebuildMonitoringRows()
+    {
+        var rows = new List<MonitoringMetricRowModel>();
+        var monitoring = _services.Settings.Monitoring;
+
+        foreach (var metric in MonitoringSettings.AllMetrics)
+        {
+            var captured = metric;
+            rows.Add(new MonitoringMetricRowModel(
+                MonitoringMetricNames.Name(captured),
+                MonitoringSettings.HardwareSensorMetrics.Contains(captured),
+                () => monitoring.GetState(captured),
+                state => monitoring.SetState(captured, state),
+                () => monitoring.IsUnreliable(captured),
+                unreliable => monitoring.SetUnreliable(captured, unreliable)));
+        }
+
+        foreach (var (key, gpuName) in _gpuNames)
+        {
+            foreach (var metric in MonitoringSettings.GpuMetrics)
+            {
+                var capturedKey = key;
+                var capturedMetric = metric;
+                rows.Add(new MonitoringMetricRowModel(
+                    gpuName + " — " + MonitoringMetricNames.Name(capturedMetric),
+                    showUnreliable: true,
+                    () => monitoring.GetGpuState(capturedKey, capturedMetric),
+                    state => monitoring.SetGpuState(capturedKey, capturedMetric, state),
+                    () => monitoring.IsGpuMetricUnreliable(capturedKey, capturedMetric),
+                    unreliable => monitoring.SetGpuUnreliable(capturedKey, capturedMetric, unreliable)));
+            }
+        }
+
+        MonitoringMetricRows.Clear();
+        foreach (var row in rows)
+        {
+            MonitoringMetricRows.Add(row);
+        }
     }
 
     /// <summary>
@@ -153,6 +321,10 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         _isLoading = true;
         try
         {
+            MonitoringMode = settings.Monitoring.Mode;
+            MonitoringHardwareSamplingIntervalMs = settings.Monitoring.HardwareSamplingIntervalMs;
+            MonitoringTelemetryDisplayRefreshIntervalMs = settings.Monitoring.TelemetryDisplayRefreshIntervalMs;
+            EnableLiveLogViewer = settings.Monitoring.EnableLiveLogViewer;
             LlamaServerPath = settings.LlamaServerPath ?? string.Empty;
             BackendLibraryDirectories = string.Join('\n', settings.BackendLibraryDirectories);
             ModelSearchDirectories = string.Join('\n', settings.ModelSearchDirectories);

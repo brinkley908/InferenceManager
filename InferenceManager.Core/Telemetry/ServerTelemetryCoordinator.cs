@@ -11,12 +11,17 @@ public sealed class ServerTelemetryCoordinator : IDisposable
 {
     private readonly InferenceServerController _controller;
     private readonly IServerTelemetrySource _source;
+    private readonly MonitoringSettings? _monitoringSettings;
     private int _disposed;
 
-    public ServerTelemetryCoordinator(InferenceServerController controller, IServerTelemetrySource source)
+    public ServerTelemetryCoordinator(
+        InferenceServerController controller,
+        IServerTelemetrySource source,
+        MonitoringSettings? monitoringSettings = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        _monitoringSettings = monitoringSettings;
 
         _controller.StateChanged += OnStateChanged;
         _controller.LogLineReceived += OnLogLine;
@@ -51,6 +56,14 @@ public sealed class ServerTelemetryCoordinator : IDisposable
     private void OnLogLine(ServerLogLine line)
     {
         if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        // When every telemetry-derived metric is disabled there is no consumer
+        // for parsed telemetry: skip parsing entirely. The controller still
+        // drains the process output streams, so the server can never block.
+        if (_monitoringSettings is not null && !_monitoringSettings.IsAnyTelemetryCollecting)
         {
             return;
         }

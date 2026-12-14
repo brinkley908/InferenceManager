@@ -13,6 +13,7 @@ public sealed class LogsViewModel : ViewModelBase
 {
     private readonly InferenceServerController? _controller;
     private readonly Action<Action> _uiPost;
+    private readonly MonitoringSettings? _monitoringSettings;
 
     /// <summary>Captured server output lines, oldest first.</summary>
     public ObservableCollection<ServerLogLine> Lines { get; } = new();
@@ -31,10 +32,11 @@ public sealed class LogsViewModel : ViewModelBase
     /// Creates the logs view-model for a controller using an injectable
     /// UI-thread dispatcher so capture can be tested without a GUI.
     /// </summary>
-    public LogsViewModel(InferenceServerController controller, Action<Action> uiPost)
+    public LogsViewModel(InferenceServerController controller, Action<Action> uiPost, MonitoringSettings? monitoringSettings = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
+        _monitoringSettings = monitoringSettings;
         _controller.LogLineReceived += OnLogLineReceived;
     }
 
@@ -54,6 +56,14 @@ public sealed class LogsViewModel : ViewModelBase
 
     private void OnLogLineReceived(ServerLogLine line)
     {
+        // Live viewer updates are optional; when disabled, no lines are stored
+        // or rendered. Controller-level supervision (state changes, error
+        // classification and stream draining) is completely unaffected.
+        if (_monitoringSettings is not null && !_monitoringSettings.EnableLiveLogViewer)
+        {
+            return;
+        }
+
         _uiPost(() => Lines.Add(line));
     }
 }

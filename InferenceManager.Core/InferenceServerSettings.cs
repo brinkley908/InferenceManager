@@ -157,6 +157,17 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
         set => Set(ref _useMockModels, value);
     }
 
+    /// <summary>
+    /// User-controlled monitoring configuration. Defaults reproduce the
+    /// historical fixed monitoring behaviour exactly, so settings saved by an
+    /// older version (without a monitoring section) keep their behaviour.
+    /// </summary>
+    public MonitoringSettings Monitoring
+    {
+        get => _monitoring;
+        set => Set(ref _monitoring, value ?? new MonitoringSettings());
+    }
+
     private string? _llamaServerPath;
     private List<string> _backendLibraryDirectories = new();
     private List<string> _modelSearchDirectories = new();
@@ -175,6 +186,7 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
     private string? _vCacheQuantization;
     private string? _apiKey;
     private bool _useMockModels;
+    private MonitoringSettings _monitoring = new();
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
@@ -216,6 +228,8 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
         {
             issues.Add("Unified KV cache is enabled but the per-slot context limit is not set.");
         }
+
+        issues.AddRange(Monitoring.Validate());
 
         return issues;
     }

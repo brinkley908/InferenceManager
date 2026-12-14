@@ -17,6 +17,8 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     private readonly HardwareMonitorService? _monitor;
     private readonly Action<Action> _uiPost;
     private readonly IServerTelemetrySource? _telemetry;
+    private readonly MonitoringSettings _monitoringSettings;
+    private long _lastTelemetryRefreshUtcTicks;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
@@ -79,10 +81,21 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     /// inference telemetry source. Null means inference telemetry is unavailable.
     /// </summary>
     public MonitoringViewModel(HardwareMonitorService? monitor, Action<Action> uiPost, IServerTelemetrySource? telemetry)
+        : this(monitor, uiPost, telemetry, null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the monitoring section with user monitoring preferences controlling
+    /// meter visibility and telemetry display refresh.
+    /// </summary>
+    public MonitoringViewModel(HardwareMonitorService? monitor, Action<Action> uiPost, IServerTelemetrySource? telemetry, MonitoringSettings? monitoringSettings)
     {
         _monitor = monitor;
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _telemetry = telemetry;
+        _monitoringSettings = monitoringSettings ?? new MonitoringSettings();
+        _monitoringSettings.MetricsChanged += OnMonitoringMetricsChanged;
 
         if (_monitor is not null)
         {
@@ -95,6 +108,45 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         {
             _telemetry.TelemetryUpdated += OnTelemetryUpdated;
             ApplyTelemetry(_telemetry.Latest);
+        }
+    }
+
+    // ---- Monitoring visibility preferences (hidden/disabled meters collapse) ----
+
+    public bool IsCpuUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.CpuUtilization);
+
+    public bool IsSystemMemoryVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SystemMemory);
+
+    public bool IsGenerationThroughputVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.GenerationThroughput);
+
+    public bool IsPromptThroughputVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.PromptProcessingThroughput);
+
+    public bool IsContextUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.ContextUtilization);
+
+    public bool IsSlotActivityVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SlotActivity);
+
+    public bool IsPrefixCacheVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.PrefixCache);
+
+    public bool IsTruncationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.Truncation);
+
+    private void OnMonitoringMetricsChanged() => _uiPost(() =>
+    {
+        OnPropertyChanged(nameof(IsCpuUtilizationVisible));
+        OnPropertyChanged(nameof(IsSystemMemoryVisible));
+        OnPropertyChanged(nameof(IsGenerationThroughputVisible));
+        OnPropertyChanged(nameof(IsPromptThroughputVisible));
+        OnPropertyChanged(nameof(IsContextUtilizationVisible));
+        OnPropertyChanged(nameof(IsSlotActivityVisible));
+        OnPropertyChanged(nameof(IsPrefixCacheVisible));
+        OnPropertyChanged(nameof(IsTruncationVisible));
+        RefreshGpuCardVisibility();
+    });
+
+    private void RefreshGpuCardVisibility()
+    {
+        for (var i = 0; i < Gpus.Count; i++)
+        {
+            Gpus[i].ApplyMonitoringSettings(_monitoringSettings);
         }
     }
 
@@ -200,7 +252,24 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     private InferenceTelemetrySnapshot Telemetry => InferenceTelemetry;
 
-    private void OnTelemetryUpdated(InferenceTelemetrySnapshot snapshot) => _uiPost(() => ApplyTelemetry(snapshot));
+    private void OnTelemetryUpdated(InferenceTelemetrySnapshot snapshot)
+    {
+        // Optional telemetry display refresh throttling: 0 (the default) shows
+        // every update immediately, preserving the historical behaviour.
+        var intervalMs = _monitoringSettings.TelemetryDisplayRefreshIntervalMs;
+        if (intervalMs > 0)
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastTelemetryRefreshUtcTicks < intervalMs)
+            {
+                return;
+            }
+
+            _lastTelemetryRefreshUtcTicks = now;
+        }
+
+        _uiPost(() => ApplyTelemetry(snapshot));
+    }
 
     private void ApplyTelemetry(InferenceTelemetrySnapshot snapshot)
     {
@@ -256,6 +325,8 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         {
             Gpus.Add(new GpuCardModel(gpu));
         }
+
+        RefreshGpuCardVisibility();
     }
 
     private static double? RatioPercent(long? used, long? total) =>
@@ -303,14 +374,67 @@ public sealed partial class GpuCardModel : ViewModelBase
     [ObservableProperty]
     private bool _hasMemory;
 
+    // Per-row visibility driven by the user's monitoring preferences. Hidden or
+    // disabled meters collapse their rows, leaving no empty space.
+    [ObservableProperty]
+    private bool _isUtilizationVisible = true;
+
+    [ObservableProperty]
+    private bool _isMemoryVisible = true;
+
+    [ObservableProperty]
+    private bool _isTemperatureVisible = true;
+
+    [ObservableProperty]
+    private bool _isPowerVisible = true;
+
+    [ObservableProperty]
+    private bool _isFanVisible = true;
+
+    private string _stableKey = MonitoringSettings.StableKey(null, -1);
+
     public GpuCardModel()
     {
     }
 
     public GpuCardModel(GpuDisplayInfo gpu) => UpdateFrom(gpu);
 
+    /// <summary>Stable configuration key for this GPU's monitoring preferences.</summary>
+    public string StableKey => _stableKey;
+
+    /// <summary>Applies this GPU's per-GPU and global visibility preferences to the card rows.</summary>
+    public void ApplyMonitoringSettings(MonitoringSettings settings)
+    {
+        var key = StableKey;
+        IsUtilizationVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuUtilization);
+        IsMemoryVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuMemory);
+        IsTemperatureVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuTemperature);
+        IsPowerVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuPower);
+        IsFanVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuFan);
+
+        // Unreliable sensors are displayed but clearly flagged.
+        Fan = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuFan)
+            ? Fan + " (sensor unreliable)"
+            : MetricFormat.FormatFanSpeed(LatestFanPercent);
+        Temperature = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuTemperature)
+            ? Temperature + " (sensor unreliable)"
+            : MetricFormat.FormatTemperature(LatestTemperatureCelsius);
+        Power = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuPower)
+            ? Power + " (sensor unreliable)"
+            : MetricFormat.FormatPower(LatestPowerWatts);
+    }
+
+    private static bool IsMetricRowVisible(MonitoringSettings settings, string gpuKey, MonitoringMetric metric) =>
+        settings.GetGpuState(gpuKey, metric) != MonitoringMetricState.Disabled
+        && settings.GetGpuState(gpuKey, metric) != MonitoringMetricState.Hidden;
+
+    private double? LatestFanPercent;
+    private double? LatestTemperatureCelsius;
+    private double? LatestPowerWatts;
+
     public void UpdateFrom(GpuDisplayInfo gpu)
     {
+        _stableKey = MonitoringSettings.StableKey(gpu.DeviceId, gpu.Index);
         var name = MetricFormat.OrNotAvailable(gpu.Name);
         Title = "GPU " + gpu.Index + " — " + name;
 
@@ -331,9 +455,12 @@ public sealed partial class GpuCardModel : ViewModelBase
             ? Math.Clamp(used / (double)total * 100.0, 0, 100)
             : null;
         HasMemory = MemoryProgress.HasValue;
-        Temperature = MetricFormat.FormatTemperature(sample?.TemperatureCelsius);
-        Power = MetricFormat.FormatPower(sample?.PowerDrawWatts);
-        Fan = MetricFormat.FormatFanSpeed(sample?.FanSpeedPercent);
+        LatestTemperatureCelsius = sample?.TemperatureCelsius;
+        LatestPowerWatts = sample?.PowerDrawWatts;
+        LatestFanPercent = sample?.FanSpeedPercent;
+        Temperature = MetricFormat.FormatTemperature(LatestTemperatureCelsius);
+        Power = MetricFormat.FormatPower(LatestPowerWatts);
+        Fan = MetricFormat.FormatFanSpeed(LatestFanPercent);
     }
 }
 

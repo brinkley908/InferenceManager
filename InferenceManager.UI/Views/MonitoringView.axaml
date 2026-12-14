@@ -39,15 +39,17 @@
 					   Text="These figures describe the whole host and are real measurements taken from the operating system. They are not attributable to the inference process." />
 			<WrapPanel>
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="CPU utilisation"
-									  Value="{Binding CpuUtilizationValue}"
-									  Progress="{Binding CpuUtilizationProgress}"
-									  Detail="system-wide" />
+								  IsVisible="{Binding IsCpuUtilizationVisible}"
+								  Title="CPU utilisation"
+								  Value="{Binding CpuUtilizationValue}"
+								  Progress="{Binding CpuUtilizationProgress}"
+								  Detail="system-wide" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="System memory"
-									  Value="{Binding SystemMemoryValue}"
-									  Progress="{Binding SystemMemoryProgress}"
-									  Detail="used / total" />
+								  IsVisible="{Binding IsSystemMemoryVisible}"
+								  Title="System memory"
+								  Value="{Binding SystemMemoryValue}"
+								  Progress="{Binding SystemMemoryProgress}"
+								  Detail="used / total" />
 			</WrapPanel>
 
 			<!-- Per-GPU live measurements -->
@@ -65,16 +67,16 @@
 								<TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
 								<TextBlock Text="{Binding Identity}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
 								<Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,8,0,0">
-									<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" Text="Utilisation" Margin="0,4,24,4" />
-									<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Utilization}" Margin="0,4,0,4" />
-									<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" Text="Memory" Margin="0,4,24,4" />
-									<TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Memory}" Margin="0,4,0,4" />
-									<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="Temperature" Margin="0,4,24,4" />
-									<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Temperature}" Margin="0,4,0,4" />
-									<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" Text="Power" Margin="0,4,24,4" />
-									<TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Power}" Margin="0,4,0,4" />
-									<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" Text="Fan" Margin="0,4,24,4" />
-									<TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Fan}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" IsVisible="{Binding IsUtilizationVisible}" Text="Utilisation" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="0" Grid.Column="1" IsVisible="{Binding IsUtilizationVisible}" Text="{Binding Utilization}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" IsVisible="{Binding IsMemoryVisible}" Text="Memory" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="1" Grid.Column="1" IsVisible="{Binding IsMemoryVisible}" Text="{Binding Memory}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" IsVisible="{Binding IsTemperatureVisible}" Text="Temperature" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="2" Grid.Column="1" IsVisible="{Binding IsTemperatureVisible}" Text="{Binding Temperature}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" IsVisible="{Binding IsPowerVisible}" Text="Power" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="3" Grid.Column="1" IsVisible="{Binding IsPowerVisible}" Text="{Binding Power}" Margin="0,4,0,4" />
+									<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" IsVisible="{Binding IsFanVisible}" Text="Fan" Margin="0,4,24,4" />
+									<TextBlock Grid.Row="4" Grid.Column="1" IsVisible="{Binding IsFanVisible}" Text="{Binding Fan}" Margin="0,4,0,4" />
 								</Grid>
 								<ProgressBar Maximum="100" Value="{Binding UtilizationProgress}" Height="6"
 											 IsVisible="{Binding HasUtilization}" />
@@ -94,42 +96,51 @@
 					   Text="{Binding InferenceTelemetryStatusText}" />
 			<WrapPanel>
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Live generation"
-									  Value="{Binding LiveGenerationText}"
-									  Detail="current in-flight request" />
+								  IsVisible="{Binding IsGenerationThroughputVisible}"
+								  Title="Live generation"
+								  Value="{Binding LiveGenerationText}"
+								  Detail="current in-flight request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Live prompt processing"
-									  Value="{Binding LivePromptText}"
-									  Detail="current in-flight request" />
+								  IsVisible="{Binding IsPromptThroughputVisible}"
+								  Title="Live prompt processing"
+								  Value="{Binding LivePromptText}"
+								  Detail="current in-flight request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Last request generation"
-									  Value="{Binding GenerationLastRequestText}"
-									  Detail="most recent completed request" />
+								  IsVisible="{Binding IsGenerationThroughputVisible}"
+								  Title="Last request generation"
+								  Value="{Binding GenerationLastRequestText}"
+								  Detail="most recent completed request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Last request prompt processing"
-									  Value="{Binding PromptLastRequestText}"
-									  Detail="most recent completed request" />
+								  IsVisible="{Binding IsPromptThroughputVisible}"
+								  Title="Last request prompt processing"
+								  Value="{Binding PromptLastRequestText}"
+								  Detail="most recent completed request" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Active / configured slots"
-									  Value="{Binding ActiveSlotsText}"
-									  Detail="current server instance" />
+								  IsVisible="{Binding IsSlotActivityVisible}"
+								  Title="Active / configured slots"
+								  Value="{Binding ActiveSlotsText}"
+								  Detail="current server instance" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Context occupancy"
-									  Value="{Binding ContextUtilizationText}"
-									  Detail="last completed request"
-									  Progress="{Binding ContextUtilizationProgress}" />
+								  IsVisible="{Binding IsContextUtilizationVisible}"
+								  Title="Context occupancy"
+								  Value="{Binding ContextUtilizationText}"
+								  Detail="last completed request"
+								  Progress="{Binding ContextUtilizationProgress}" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Prefix similarity (LCP)"
-									  Value="{Binding PrefixSimilarityText}"
-									  Detail="last slot selection" />
+								  IsVisible="{Binding IsPrefixCacheVisible}"
+								  Title="Prefix similarity (LCP)"
+								  Value="{Binding PrefixSimilarityText}"
+								  Detail="last slot selection" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="KV cache utilisation"
-									  Value="{Binding KvCacheText}"
-									  Detail="physical memory" />
+								  IsVisible="{Binding IsContextUtilizationVisible}"
+								  Title="KV cache utilisation"
+								  Value="{Binding KvCacheText}"
+								  Detail="physical memory" />
 				<controls:MetricCard Margin="0,0,16,16"
-									  Title="Context truncation"
-									  Value="{Binding TruncationText}"
-									  Detail="last completed request" />
+								  IsVisible="{Binding IsTruncationVisible}"
+								  Title="Context truncation"
+								  Value="{Binding TruncationText}"
+								  Detail="last completed request" />
 			</WrapPanel>
 			<TextBlock IsVisible="{Binding Slots.Count}" Classes="sectionTitle" Text="Inference slots" FontSize="16" />
 			<ItemsControl ItemsSource="{Binding Slots}">
