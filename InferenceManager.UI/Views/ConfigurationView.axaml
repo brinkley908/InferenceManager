@@ -81,6 +81,51 @@
 				</StackPanel>
 			</Border>
 
+			<!-- Vision support -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Vision" FontWeight="SemiBold" />
+					<TextBlock Classes="muted" TextWrapping="Wrap"
+							   Text="Vision capability is evaluated from the selected model's metadata and the configured backend. Changing vision settings never starts, stops or restarts inference; changes affecting model loading take effect only after a manual start or restart." />
+					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Enable vision" Margin="0,4,16,4" />
+						<!-- A Grid cell constrains the status text width so it wraps
+							 inside the card; a horizontal StackPanel would not. -->
+						<Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="Auto,*" Margin="0,4">
+							<CheckBox Grid.Column="0" IsChecked="{Binding EnableVision}" IsEnabled="{Binding IsVisionToggleEnabled}" VerticalAlignment="Center"
+									  ToolTip.Tip="Enables multimodal vision for the next manual start or restart. The backend must support vision and a compatible multimodal projector must be selected. Enabling vision adds additional memory requirements for the projector and its image encoding; exact requirements depend on the model and backend.">
+							</CheckBox>
+							<TextBlock Grid.Column="1" Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0"
+									   Text="{Binding VisionStatusText}" TextWrapping="Wrap" />
+						</Grid>
+
+						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Multimodal projector" Margin="0,4,16,4"
+								   IsVisible="{Binding AreProjectorSettingsVisible}" />
+						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProjectorPathText, Mode=TwoWay}" Margin="0,4"
+								 IsVisible="{Binding AreProjectorSettingsVisible}"
+								 PlaceholderText="Path to a compatible multimodal projector (.gguf)"
+								 ToolTip.Tip="The multimodal projector required for vision-capable models. Compatibility with the selected model is validated from GGUF metadata where possible; projector files are referenced in place and are never moved, renamed or modified." />
+
+						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Projector compatibility" Margin="0,4,16,4"
+								   IsVisible="{Binding AreProjectorSettingsVisible}" />
+						<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ProjectorCompatibilityText}" TextWrapping="Wrap" Margin="0,4"
+								   IsVisible="{Binding AreProjectorSettingsVisible}"
+								   ToolTip.Tip="Compatibility is established from model and projector identity metadata where available; otherwise only file-name evidence is used. Where compatibility cannot be established it is reported as unverified rather than assumed." />
+
+						<StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="0,4"
+									IsVisible="{Binding AreProjectorSettingsVisible}">
+							<Button Content="Browse…" Command="{Binding BrowseProjectorCommand}"
+									ToolTip.Tip="Browse for a multimodal projector file. The selection is revalidated against the selected model and backend immediately." />
+							<Button Content="Discover projectors" Command="{Binding DiscoverProjectorsCommand}"
+									ToolTip.Tip="Searches the configured model search directories for existing multimodal projector files and selects one only when compatibility with the selected model is established." />
+						</StackPanel>
+
+						<TextBlock Grid.Row="4" Grid.Column="1" Classes="muted" Margin="0,2,0,0"
+								   Text="{Binding RestartNoticeText}" TextWrapping="Wrap" />
+					</Grid>
+				</StackPanel>
+			</Border>
+
 			<!-- Monitoring settings -->
 			<Border Classes="card">
 				<StackPanel Spacing="8">

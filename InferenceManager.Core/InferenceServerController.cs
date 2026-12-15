@@ -233,6 +233,14 @@ public sealed class InferenceServerController : IDisposable
 
         // 1. Validate configuration, executables, model file and port.
         var validation = _validator.Validate(_settings);
+        if (validation.Warnings is { Count: > 0 } warnings)
+        {
+            foreach (var warning in warnings)
+            {
+                EmitClassifiedLog(ServerLogStream.StandardError, $"Pre-launch validation warning: {warning}", ServerLogCategory.Warning);
+            }
+        }
+
         if (!validation.IsValid)
         {
             foreach (var issue in validation.Issues)

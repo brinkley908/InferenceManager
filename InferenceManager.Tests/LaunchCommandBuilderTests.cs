@@ -46,6 +46,7 @@ public class LaunchCommandBuilderTests
 
         Assert.Equal(
             "--model /mnt/ai/Models/Qwen4-35B-A3B-Q4_K_M.gguf " +
+            "--no-mmproj " +
             "--device CUDA0,CUDA1 " +
             "--split-mode layer " +
             "--ctx-size 98304 " +

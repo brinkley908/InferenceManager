@@ -15,6 +15,12 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
 {
     private readonly AppServices _services;
 
+    /// <summary>Establishes vision capability from GGUF metadata and file evidence.</summary>
+    private readonly VisionCapabilityEvaluator _visionEvaluator = new();
+
+    /// <summary>Guards re-entrant vision evaluation triggered by settings write-back.</summary>
+    private bool _visionEvaluationInProgress;
+
     /// <summary>Guards against settings feedback loops while properties are being initialised.</summary>
     private bool _isLoading;
 
@@ -33,7 +39,12 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
 
         LoadFromSettings();
         RefreshDerivedText();
+        EvaluateVisionState();
         _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
+
+        // Vision status messaging reflects whether inference is currently
+        // running: model-loading changes then require a manual restart.
+        _services.ServerController.StateChanged += OnServerStateChangedForVision;
 
         RebuildMonitoringRows();
         _services.Settings.Monitoring.MetricsChanged += OnMonitoringMetricsChanged;
@@ -252,6 +263,254 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         }
 
         RefreshDerivedText();
+        EvaluateVisionState();
+    }
+
+    private void OnServerStateChangedForVision(ServerState state) => UiPost(EvaluateVisionState);
+
+    // ---- Vision support ----
+
+    /// <summary>The Enable Vision preference. Editable only when vision is supported.</summary>
+    [ObservableProperty]
+    private bool _enableVision;
+
+    /// <summary>Whether the vision toggle is currently editable.</summary>
+    [ObservableProperty]
+    private bool _isVisionToggleEnabled;
+
+    /// <summary>Human-readable vision capability status.</summary>
+    [ObservableProperty]
+    private string _visionStatusText = string.Empty;
+
+    /// <summary>Concise manual restart notice, separate from the capability status.</summary>
+    [ObservableProperty]
+    private string _restartNoticeText = string.Empty;
+
+    /// <summary>Selected multimodal projector file path.</summary>
+    [ObservableProperty]
+    private string _projectorPathText = string.Empty;
+
+    /// <summary>Projector settings are hidden for confirmed text-only models.</summary>
+    [ObservableProperty]
+    private bool _areProjectorSettingsVisible = true;
+
+    /// <summary>Projector compatibility explanation for the selected model.</summary>
+    [ObservableProperty]
+    private string _projectorCompatibilityText = string.Empty;
+
+    partial void OnEnableVisionChanged(bool value)
+    {
+        if (_isLoading || _writeBackInProgress || _visionEvaluationInProgress)
+        {
+            return;
+        }
+
+        SettingChanged();
+        EvaluateVisionState();
+    }
+
+    partial void OnProjectorPathTextChanged(string value)
+    {
+        if (_isLoading || _writeBackInProgress || _visionEvaluationInProgress)
+        {
+            return;
+        }
+
+        SettingChanged();
+        EvaluateVisionState();
+    }
+
+    /// <summary>
+    /// Evaluates vision capability for the current model/backend/projector
+    /// combination and keeps the view model and shared settings consistent.
+    /// Where the toggle is unavailable the preference is forced off so the
+    /// generated launch command never claims vision support that is not
+    /// available. This never starts, stops or restarts inference.
+    /// </summary>
+    private void EvaluateVisionState()
+    {
+        if (_visionEvaluationInProgress)
+        {
+            return;
+        }
+
+        _visionEvaluationInProgress = true;
+        try
+        {
+            var settings = _services.Settings;
+            var assessment = _visionEvaluator.Assess(
+                NullIfEmpty(settings.SelectedModelPath),
+                NullIfEmpty(settings.LlamaServerPath),
+                NullIfEmpty(settings.SelectedProjectorPath),
+                DiscoverCapabilityEvidenceCandidates(settings));
+
+            if (settings.EnableVision && !assessment.IsVisionToggleEnabled)
+            {
+                _writeBackInProgress = true;
+                try
+                {
+                    settings.EnableVision = false;
+                }
+                finally
+                {
+                    _writeBackInProgress = false;
+                }
+            }
+
+            EnableVision = settings.EnableVision;
+            IsVisionToggleEnabled = assessment.IsVisionToggleEnabled;
+            AreProjectorSettingsVisible = assessment.ModelCapability != ModelVisionCapability.TextOnlyConfirmed;
+            ProjectorPathText = settings.SelectedProjectorPath ?? string.Empty;
+            VisionStatusText = assessment.StatusText;
+            RestartNoticeText = _services.ServerController is { } controller && controller.State is not ServerState.Stopped
+                ? "Inference is running — a manual restart is required for vision changes to take effect."
+                : "Vision changes take effect on the next manual start or restart.";
+            ProjectorCompatibilityText = DescribeProjectorCompatibility(assessment);
+        }
+        finally
+        {
+            _visionEvaluationInProgress = false;
+        }
+    }
+
+    /// <summary>
+    /// Collects candidate projector paths (including ".gguf.disabled" files)
+    /// used solely as capability evidence. Disabled files are never returned as
+    /// selectable candidates; discovery stays read-only.
+    /// </summary>
+    private static List<string> DiscoverCapabilityEvidenceCandidates(InferenceServerSettings settings)
+    {
+        var candidates = new List<string>();
+
+        try
+        {
+            foreach (var entry in new MultimodalProjectorDiscovery()
+                .Discover(settings.ModelSearchDirectories, includeDisabled: true))
+            {
+                candidates.Add(entry.FilePath);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Capability evidence is best-effort; evaluation continues without it.
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.SelectedProjectorPath))
+        {
+            candidates.Add(settings.SelectedProjectorPath!);
+        }
+
+        return candidates;
+    }
+
+    private static string DescribeProjectorCompatibility(VisionAssessment assessment)
+    {
+        if (assessment.ModelCapability == ModelVisionCapability.TextOnlyConfirmed)
+        {
+            return "Not applicable — the selected model is confirmed text-only.";
+        }
+
+        return assessment.ProjectorCompatibility switch
+        {
+            ProjectorCompatibility.NotSelected => "No multimodal projector selected.",
+            ProjectorCompatibility.Missing => "The configured projector file does not exist.",
+            ProjectorCompatibility.Incompatible =>
+                "Incompatible projector" + (assessment.CompatibilityEvidence is null ? "." : " (" + assessment.CompatibilityEvidence + "."),
+            ProjectorCompatibility.Unverified =>
+                "Compatibility not established from available evidence — verify the projector belongs to the selected model.",
+            ProjectorCompatibility.Compatible =>
+                "Compatible" + (assessment.CompatibilityEvidence is null ? "." : " (" + assessment.CompatibilityEvidence + "."),
+            _ => assessment.CompatibilityEvidence ?? string.Empty,
+        };
+    }
+
+    /// <summary>
+    /// Discovers existing multimodal projector files in the configured model
+    /// search directories and selects one only when compatibility with the
+    /// selected model is established. Vision is never enabled automatically.
+    /// </summary>
+    [RelayCommand]
+    private void DiscoverProjectors()
+    {
+        var discovery = new MultimodalProjectorDiscovery();
+        var candidates = discovery.Discover(_services.Settings.ModelSearchDirectories);
+
+        if (candidates.Count == 0)
+        {
+            StatusText = "No multimodal projector files found in the configured model search directories.";
+            return;
+        }
+
+        var modelPath = NullIfEmpty(_services.Settings.SelectedModelPath);
+        var compatible = candidates
+            .Where(candidate => _visionEvaluator.AssessProjectorCompatibility(modelPath, candidate.FilePath)
+                == ProjectorCompatibility.Compatible)
+            .ToList();
+
+        var currentCompatibility = string.IsNullOrWhiteSpace(_services.Settings.SelectedProjectorPath)
+            ? ProjectorCompatibility.NotSelected
+            : _visionEvaluator.AssessProjectorCompatibility(modelPath, _services.Settings.SelectedProjectorPath);
+
+        if (compatible.Count > 0 && currentCompatibility != ProjectorCompatibility.Compatible)
+        {
+            // Selecting a candidate never changes the Enable Vision preference.
+            ProjectorPathText = compatible[0].FilePath;
+            StatusText = $"Discovered {candidates.Count} projector file(s); {compatible.Count} compatible with the selected model. Selected {System.IO.Path.GetFileName(compatible[0].FilePath)}.";
+        }
+        else if (compatible.Count > 0)
+        {
+            StatusText = $"Discovered {candidates.Count} projector file(s); the current selection is already compatible and was kept.";
+        }
+        else
+        {
+            StatusText = $"Discovered {candidates.Count} projector file(s); none is confirmed compatible with the selected model.";
+        }
+    }
+
+    /// <summary>
+    /// Opens the platform file picker for manual projector selection. Where no
+    /// picker is available the status message explains the limitation; the
+    /// projector path field can always be edited manually.
+    /// </summary>
+    [RelayCommand]
+    private async Task BrowseProjectorAsync()
+    {
+        try
+        {
+            var owner = Avalonia.Application.Current?.ApplicationLifetime
+                is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
+                    ? desktop.MainWindow
+                    : null;
+
+            if (owner is null)
+            {
+                StatusText = "File selection is unavailable in this context; enter the projector path manually.";
+                return;
+            }
+
+            var files = await owner.StorageProvider.OpenFilePickerAsync(new Avalonia.Platform.Storage.FilePickerOpenOptions
+            {
+                Title = "Select multimodal projector file",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new Avalonia.Platform.Storage.FilePickerFileType("GGUF files")
+                    {
+                        Patterns = ["*.gguf"],
+                    },
+                ],
+            });
+
+            if (files.Count > 0)
+            {
+                ProjectorPathText = files[0].Path.LocalPath;
+                StatusText = "Projector selected — compatibility is revalidated automatically.";
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or NotSupportedException or InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            StatusText = "File selection was cancelled or unavailable; enter the projector path manually.";
+        }
     }
 
     [ObservableProperty]
@@ -366,6 +625,8 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             KCacheQuantization = settings.KCacheQuantization ?? string.Empty;
             VCacheQuantization = settings.VCacheQuantization ?? string.Empty;
             ApiKey = settings.ApiKey ?? string.Empty;
+            EnableVision = settings.EnableVision;
+            ProjectorPathText = settings.SelectedProjectorPath ?? string.Empty;
         }
         finally
         {
@@ -412,6 +673,8 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             settings.KCacheQuantization = NullIfEmpty(KCacheQuantization);
             settings.VCacheQuantization = NullIfEmpty(VCacheQuantization);
             settings.ApiKey = NullIfEmpty(ApiKey);
+            settings.EnableVision = EnableVision;
+            settings.SelectedProjectorPath = NullIfEmpty(ProjectorPathText);
         }
         finally
         {
@@ -431,7 +694,7 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             : string.Join(Environment.NewLine, issues.Select(issue => "• " + issue));
     }
 
-    private static string? NullIfEmpty(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static List<string> SplitLines(string value) =>
         value.Split('\n')

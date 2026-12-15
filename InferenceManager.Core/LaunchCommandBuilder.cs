@@ -53,6 +53,28 @@ public static class LaunchCommandBuilder
             pairs.Add(("--model", settings.SelectedModelPath));
         }
 
+        // Vision control arguments. The installed LM Studio bundled backend was
+        // verified via --help to support --mmproj FILE, --mmproj-auto,
+        // --no-mmproj and the related flags, with automatic projector use
+        // enabled by default. Other backend builds are not assumed to accept
+        // these arguments and therefore receive none.
+        if (settings.EnableVision)
+        {
+            if (!string.IsNullOrWhiteSpace(settings.SelectedProjectorPath))
+            {
+                pairs.Add(("--mmproj", settings.SelectedProjectorPath));
+            }
+        }
+        else if (BackendCapabilityProbe.SupportsProjectorArguments(settings.LlamaServerPath))
+        {
+            // Vision is disabled: always explicitly suppress the backend's
+            // automatic projector discovery, regardless of any adjacent
+            // projector file, so no inherited environment or adjacent file can
+            // unintentionally enable projector loading. Exactly one projector
+            // argument is ever supplied.
+            pairs.Add(("--no-mmproj", null));
+        }
+
         if (settings.GpuDevices.Count > 0)
         {
             pairs.Add(("--device", string.Join(",", settings.GpuDevices)));

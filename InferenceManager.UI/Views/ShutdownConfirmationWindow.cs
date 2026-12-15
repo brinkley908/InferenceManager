@@ -18,7 +18,7 @@ internal sealed class ShutdownConfirmationWindow : Window
 
     public ShutdownConfirmationWindow()
     {
-        Title = "Inference Manager";
+        Title = "Atlas Inference Manager";
         Width = 460;
         SizeToContent = SizeToContent.Height;
         CanResize = false;

@@ -1,7 +1,14 @@
 namespace InferenceManager.Core;
 
-/// <summary>Result of pre-launch validation. Never contains secrets.</summary>
-public sealed record LaunchValidationResult(bool IsValid, IReadOnlyList<string> Issues);
+/// <summary>
+/// Result of pre-launch validation. Never contains secrets. Issues block the
+/// launch; warnings are informational (for example an unverifiable model
+/// capability that needs live confirmation) and never block it.
+/// </summary>
+public sealed record LaunchValidationResult(
+    bool IsValid,
+    IReadOnlyList<string> Issues,
+    IReadOnlyList<string>? Warnings = null);
 
 /// <summary>
 /// Validates an inference configuration before launch: settings sanity,
@@ -15,6 +22,7 @@ public sealed class PreLaunchValidator
     private readonly Func<string, bool> _fileExists;
     private readonly bool _checkPortAvailability;
     private readonly bool _simulatedOperation;
+    private readonly VisionCapabilityEvaluator _visionEvaluator;
 
     /// <param name="portChecker">Port occupancy checker; required when port checking is enabled.</param>
     /// <param name="fileExists">
@@ -35,12 +43,14 @@ public sealed class PreLaunchValidator
         IPortAvailabilityChecker? portChecker = null,
         Func<string, bool>? fileExists = null,
         bool checkPortAvailability = true,
-        bool simulatedOperation = false)
+        bool simulatedOperation = false,
+        VisionCapabilityEvaluator? visionEvaluator = null)
     {
         _portChecker = portChecker ?? TcpPortAvailabilityChecker.Instance;
         _fileExists = fileExists ?? File.Exists;
         _checkPortAvailability = checkPortAvailability;
         _simulatedOperation = simulatedOperation;
+        _visionEvaluator = visionEvaluator ?? new VisionCapabilityEvaluator(fileExists: _fileExists);
     }
 
     public LaunchValidationResult Validate(InferenceServerSettings settings)
@@ -81,6 +91,48 @@ public sealed class PreLaunchValidator
                 $"API port {settings.ApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture)} is already in use.");
         }
 
-        return new LaunchValidationResult(issues.Count == 0, issues);
+        var warnings = new List<string>();
+        if (settings.EnableVision)
+        {
+            // settings.Validate() already reports a missing projector selection.
+            if (!string.IsNullOrWhiteSpace(settings.SelectedProjectorPath)
+                && !_fileExists(settings.SelectedProjectorPath!))
+            {
+                issues.Add($"Multimodal projector file not found: {settings.SelectedProjectorPath}");
+            }
+
+            var vision = _visionEvaluator.Assess(
+                settings.SelectedModelPath,
+                settings.LlamaServerPath,
+                settings.SelectedProjectorPath);
+
+            if (vision.State == VisionCapabilityState.BackendUnsupported)
+            {
+                issues.Add(
+                    "Vision is enabled but the configured backend does not provide vision support. Disable vision or select a llama.cpp backend.");
+            }
+
+            if (vision.ProjectorCompatibility == ProjectorCompatibility.Incompatible)
+            {
+                issues.Add(
+                    "The selected multimodal projector is incompatible with the selected model"
+                    + (vision.CompatibilityEvidence is null ? "." : " (" + vision.CompatibilityEvidence + ")."));
+            }
+            else if (vision.ProjectorCompatibility == ProjectorCompatibility.Unverified)
+            {
+                // An unverified projector must never be launched with: select a
+                // projector whose compatibility is established, or disable vision.
+                issues.Add(
+                    "Projector compatibility with the selected model could not be established from available evidence. Select a projector confirmed to belong to this model, or leave vision disabled.");
+            }
+
+            if (vision.ModelCapability == ModelVisionCapability.Unknown)
+            {
+                warnings.Add(
+                    "Model vision capability is not verified from metadata. Vision behaviour for this model requires live verification.");
+            }
+        }
+
+        return new LaunchValidationResult(issues.Count == 0, issues, warnings.Count > 0 ? warnings : null);
     }
 }

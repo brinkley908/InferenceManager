@@ -158,6 +158,29 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// User preference for enabling multimodal vision. Defaults to false so
+    /// configuration files saved by older versions keep their (text-only)
+    /// behaviour. Enabling vision never starts, stops or restarts inference;
+    /// the change takes effect only on the next manual start/restart.
+    /// </summary>
+    public bool EnableVision
+    {
+        get => _enableVision;
+        set => Set(ref _enableVision, value);
+    }
+
+    /// <summary>
+    /// Absolute path of the selected multimodal projector file, used with
+    /// vision support. Null when no projector is selected. Projector files
+    /// are referenced in place and are never moved, renamed or modified.
+    /// </summary>
+    public string? SelectedProjectorPath
+    {
+        get => _selectedProjectorPath;
+        set => Set(ref _selectedProjectorPath, value);
+    }
+
+    /// <summary>
     /// User-controlled monitoring configuration. Defaults reproduce the
     /// historical fixed monitoring behaviour exactly, so settings saved by an
     /// older version (without a monitoring section) keep their behaviour.
@@ -186,6 +209,8 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
     private string? _vCacheQuantization;
     private string? _apiKey;
     private bool _useMockModels;
+    private bool _enableVision;
+    private string? _selectedProjectorPath;
     private MonitoringSettings _monitoring = new();
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
@@ -227,6 +252,11 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
         if (KvUnified && KvUnifiedPerSlotContext is <= 0)
         {
             issues.Add("Unified KV cache is enabled but the per-slot context limit is not set.");
+        }
+
+        if (EnableVision && string.IsNullOrWhiteSpace(SelectedProjectorPath))
+        {
+            issues.Add("Vision is enabled but no multimodal projector is selected. Select a compatible projector on the Configuration page.");
         }
 
         issues.AddRange(Monitoring.Validate());
