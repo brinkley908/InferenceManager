@@ -74,6 +74,82 @@ public class GGUFModelDiscoveryTests : IDisposable
         Assert.Equal(expected, GGUFFileNames.ExtractQuantisation(fileName));
     }
 
+    [Fact]
+    public void DiscoveryPreservesExactPathsWithSpacesAndCase()
+    {
+        var spacedDirectory = Path.Combine(_root, "AI Models", "LM Studio", "Community GGUF");
+        Directory.CreateDirectory(spacedDirectory);
+        var modelPath = Path.Combine(spacedDirectory, "Qwen4-35B-A3B-Q4_K_M.gguf");
+        WriteFile(modelPath, 256);
+
+        var models = new FileSystemGGUFModelDiscovery().Discover([Path.Combine(_root, "AI Models")]);
+
+        var model = Assert.Single(models);
+        Assert.Equal(modelPath, model.FilePath, ignoreCase: false);
+        Assert.Equal(Path.GetFileName(modelPath), model.FileName);
+        Assert.Equal(spacedDirectory, model.ContainingDirectory);
+    }
+
+    [Fact]
+    public void MultimodalProjectorFilesAreExcludedFromMainModelInventory()
+    {
+        Directory.CreateDirectory(_root);
+        WriteFile(Path.Combine(_root, "Qwen4-35B-A3B-Q4_K_M.gguf"), 256);
+        WriteFile(Path.Combine(_root, "mmproj-Qwen4-35B-A3B-BF16.gguf"), 256);
+        WriteFile(Path.Combine(_root, "MMProj-Other.gguf"), 256);
+
+        var models = new FileSystemGGUFModelDiscovery().Discover([_root]);
+
+        var model = Assert.Single(models);
+        Assert.Equal("Qwen4-35B-A3B-Q4_K_M.gguf", model.FileName);
+    }
+
+    [Fact]
+    public void SecondarySplitShardsAreNotPresentedAsLoadableModels()
+    {
+        Directory.CreateDirectory(_root);
+        WriteFile(Path.Combine(_root, "model-00001-of-00003.gguf"), 256);
+        WriteFile(Path.Combine(_root, "model-00002-of-00003.gguf"), 256);
+        WriteFile(Path.Combine(_root, "model-00003-of-00003.gguf"), 256);
+        WriteFile(Path.Combine(_root, "plain-model.gguf"), 256);
+
+        var models = new FileSystemGGUFModelDiscovery().Discover([_root]);
+
+        Assert.Equal(
+            ["model-00001-of-00003.gguf", "plain-model.gguf"],
+            models.Select(model => model.FileName));
+    }
+
+    [Fact]
+    public void DiscoverDetailedReportsInaccessibleDirectories()
+    {
+        var existing = Path.Combine(_root, "models");
+        Directory.CreateDirectory(existing);
+        WriteFile(Path.Combine(existing, "model-Q4_K_M.gguf"), 128);
+
+        var missing = Path.Combine(_root, "missing");
+        var result = new FileSystemGGUFModelDiscovery().DiscoverDetailed([missing, existing]);
+
+        Assert.Single(result.Models);
+        Assert.Equal([missing], result.InaccessibleDirectories);
+    }
+
+    [Fact]
+    public void PlatformSelectionNeverUsesSimulatedInventoryWhenNotAllowed()
+    {
+        // Linux (and any platform where simulation is disallowed) must receive
+        // real file-system discovery even when simulation is preferred.
+        var discovery = ModelDiscoveryFactory.Create(preferSimulated: true, allowSimulated: false);
+        Assert.IsType<FileSystemGGUFModelDiscovery>(discovery);
+
+        // Windows development keeps the intentional simulated behaviour.
+        var simulated = ModelDiscoveryFactory.Create(preferSimulated: true, allowSimulated: true);
+        Assert.IsType<MockGGUFModelDiscovery>(simulated);
+
+        var fileSystem = ModelDiscoveryFactory.Create(preferSimulated: false, allowSimulated: true);
+        Assert.IsType<FileSystemGGUFModelDiscovery>(fileSystem);
+    }
+
     private void WriteFile(string path, long size)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

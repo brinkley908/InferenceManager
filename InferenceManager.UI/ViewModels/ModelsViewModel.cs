@@ -18,7 +18,9 @@ public sealed partial class ModelsViewModel : ViewModelBase
     {
         _services = services;
         _searchDirectoriesText = string.Join('\n', _services.Settings.ModelSearchDirectories);
-        _useMockModels = _services.Settings.UseMockModels;
+        // Native Linux always uses real file-system discovery; the simulated
+        // catalogue exists only for Windows development.
+        _useMockModels = _services.Settings.UseMockModels && ModelDiscoveryFactory.SimulatedDiscoveryAllowed;
         UpdateSelectionStatus();
         _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
     }
@@ -42,6 +44,12 @@ public sealed partial class ModelsViewModel : ViewModelBase
 
     public ObservableCollection<GGUFModelInfo> DiscoveredModels { get; } = new();
 
+    /// <summary>
+    /// True when the simulated mock catalogue may be used on this platform.
+    /// The Models page hides the mock toggle entirely on native Linux.
+    /// </summary>
+    public bool IsMockToggleVisible => ModelDiscoveryFactory.SimulatedDiscoveryAllowed;
+
     [ObservableProperty]
     private string _searchDirectoriesText = string.Empty;
 
@@ -64,21 +72,38 @@ public sealed partial class ModelsViewModel : ViewModelBase
             .ToList();
 
         _services.Settings.ModelSearchDirectories = directories;
-        _services.Settings.UseMockModels = UseMockModels;
 
-        IGGUFModelDiscovery discovery = UseMockModels
-            ? new MockGGUFModelDiscovery()
-            : new FileSystemGGUFModelDiscovery();
+        // The simulated catalogue is only an allowed discovery source where it
+        // is supported (Windows development); native Linux always scans the
+        // file system, regardless of any stale persisted preference.
+        var allowSimulated = ModelDiscoveryFactory.SimulatedDiscoveryAllowed;
+        _services.Settings.UseMockModels = UseMockModels && allowSimulated;
+
+        var discovery = ModelDiscoveryFactory.Create(UseMockModels, allowSimulated);
+        var result = discovery.DiscoverDetailed(directories);
 
         DiscoveredModels.Clear();
-        foreach (var model in discovery.Discover(directories))
+        foreach (var model in result.Models)
         {
             DiscoveredModels.Add(model);
         }
 
-        SelectionStatusText = DiscoveredModels.Count == 0
-            ? "No GGUF model files found in the configured directories."
-            : $"{DiscoveredModels.Count} model file(s) found.";
+        SelectionStatusText = BuildDiscoveryStatus(result);
+    }
+
+    private static string BuildDiscoveryStatus(ModelDiscoveryResult result)
+    {
+        var status = result.Models.Count == 0
+            ? "No GGUF model files found in the configured model search directories."
+            : $"{result.Models.Count} model file(s) found.";
+
+        if (result.InaccessibleDirectories.Count > 0)
+        {
+            status += " Skipped inaccessible or missing directories: "
+                + string.Join(", ", result.InaccessibleDirectories) + ".";
+        }
+
+        return status;
     }
 
     [RelayCommand]

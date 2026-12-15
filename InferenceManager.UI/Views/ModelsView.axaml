@@ -21,8 +21,11 @@
 							 Height="88"
 							 PlaceholderText="One directory per line" />
 					<StackPanel Orientation="Horizontal" Spacing="12">
-						<CheckBox IsChecked="{Binding UseMockModels}" VerticalAlignment="Center"
-								  ToolTip.Tip="Use the built-in mock catalogue instead of scanning the file system (Windows development)." />
+						<CheckBox IsChecked="{Binding UseMockModels}"
+								  IsVisible="{Binding IsMockToggleVisible}"
+								  Content="Use simulated model catalogue (Windows development only)"
+								  VerticalAlignment="Center"
+								  ToolTip.Tip="Use the built-in mock catalogue instead of scanning the file system. Available on Windows development only; native Linux always scans the file system." />
 						<Button Classes="accent" Content="Discover models" Command="{Binding DiscoverModelsCommand}" />
 					</StackPanel>
 					<TextBlock Classes="muted" Text="{Binding SelectionStatusText}" TextWrapping="Wrap" />

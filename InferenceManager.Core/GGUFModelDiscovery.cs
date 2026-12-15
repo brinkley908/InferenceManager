@@ -34,6 +34,16 @@ public sealed record GGUFModelInfo
     }
 }
 
+/// <summary>Outcome of a discovery operation: the discovered models plus the
+/// search directories that could not be read (missing or inaccessible).</summary>
+public sealed record ModelDiscoveryResult
+{
+    public required IReadOnlyList<GGUFModelInfo> Models { get; init; }
+
+    /// <summary>Directories that were skipped because they do not exist or cannot be read.</summary>
+    public required IReadOnlyList<string> InaccessibleDirectories { get; init; }
+}
+
 /// <summary>Discovers existing GGUF model files in configurable directories.</summary>
 public interface IGGUFModelDiscovery
 {
@@ -42,25 +52,44 @@ public interface IGGUFModelDiscovery
     /// directories are skipped rather than treated as fatal errors.
     /// </summary>
     IReadOnlyList<GGUFModelInfo> Discover(IReadOnlyList<string> directories);
+
+    /// <summary>
+    /// Discovers GGUF model files and reports which search directories could
+    /// not be read, so callers can give accurate feedback.
+    /// </summary>
+    ModelDiscoveryResult DiscoverDetailed(IReadOnlyList<string> directories);
 }
 
 /// <summary>
 /// Recursive file-system discovery of *.gguf model files. Files renamed to
-/// *.gguf.disabled (for example disabled multimodal projectors) are ignored.
+/// *.gguf.disabled (for example disabled multimodal projectors) are ignored,
+/// as are multimodal projector files and secondary split-GGUF shards: only
+/// the primary shard of a split model is offered, because llama.cpp loads
+/// the remaining shards from it automatically.
 /// </summary>
 public sealed class FileSystemGGUFModelDiscovery : IGGUFModelDiscovery
 {
-    public IReadOnlyList<GGUFModelInfo> Discover(IReadOnlyList<string> directories)
+    public IReadOnlyList<GGUFModelInfo> Discover(IReadOnlyList<string> directories) =>
+        DiscoverDetailed(directories).Models;
+
+    public ModelDiscoveryResult DiscoverDetailed(IReadOnlyList<string> directories)
     {
         ArgumentNullException.ThrowIfNull(directories);
 
         var results = new List<GGUFModelInfo>();
+        var inaccessible = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var directory in directories)
         {
-            if (string.IsNullOrWhiteSpace(directory) || !System.IO.Directory.Exists(directory))
+            if (string.IsNullOrWhiteSpace(directory))
             {
+                continue;
+            }
+
+            if (!System.IO.Directory.Exists(directory))
+            {
+                inaccessible.Add(directory);
                 continue;
             }
 
@@ -68,7 +97,7 @@ public sealed class FileSystemGGUFModelDiscovery : IGGUFModelDiscovery
             {
                 foreach (var file in System.IO.Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
                 {
-                    if (!IsGgufModelFile(file) || !seen.Add(file))
+                    if (!IsSelectableMainModelFile(file) || !seen.Add(file))
                     {
                         continue;
                     }
@@ -94,16 +123,36 @@ public sealed class FileSystemGGUFModelDiscovery : IGGUFModelDiscovery
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                // Unreadable directories are skipped; discovery continues.
+                // Unreadable directories are reported as inaccessible; discovery continues.
+                inaccessible.Add(directory);
             }
         }
 
         results.Sort(static (a, b) => string.Compare(a.FilePath, b.FilePath, StringComparison.OrdinalIgnoreCase));
-        return results;
+        inaccessible.Sort(StringComparer.OrdinalIgnoreCase);
+        return new ModelDiscoveryResult
+        {
+            Models = results,
+            InaccessibleDirectories = inaccessible,
+        };
     }
 
-    private static bool IsGgufModelFile(string path) =>
-        path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True for files that may be offered as the selectable main inference model:
+    /// plain *.gguf files that are not multimodal projectors and not secondary
+    /// split shards of a multi-part model.
+    /// </summary>
+    internal static bool IsSelectableMainModelFile(string path)
+    {
+        if (!path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var fileName = System.IO.Path.GetFileName(path);
+        return !MultimodalProjectorDiscovery.IsProjectorFileName(fileName)
+            && !GGUFFileNames.IsSecondarySplitShard(fileName);
+    }
 }
 
 /// <summary>
@@ -121,18 +170,48 @@ public sealed class MockGGUFModelDiscovery : IGGUFModelDiscovery
         ("/mnt/ai/Models/embeddings/bge-m3-Q8_0.gguf", 1_200_000_000),
     ];
 
-    public IReadOnlyList<GGUFModelInfo> Discover(IReadOnlyList<string> directories)
+    public IReadOnlyList<GGUFModelInfo> Discover(IReadOnlyList<string> directories) =>
+        DiscoverDetailed(directories).Models;
+
+    public ModelDiscoveryResult DiscoverDetailed(IReadOnlyList<string> directories)
     {
-        return Catalogue
-            .Select(entry => new GGUFModelInfo
-            {
-                FilePath = entry.Path,
-                SizeBytes = entry.SizeBytes,
-                IsMock = true,
-                Quantisation = GGUFFileNames.ExtractQuantisation(System.IO.Path.GetFileName(entry.Path)),
-            })
-            .ToList();
+        return new ModelDiscoveryResult
+        {
+            Models = Catalogue
+                .Select(entry => new GGUFModelInfo
+                {
+                    FilePath = entry.Path,
+                    SizeBytes = entry.SizeBytes,
+                    IsMock = true,
+                    Quantisation = GGUFFileNames.ExtractQuantisation(System.IO.Path.GetFileName(entry.Path)),
+                })
+                .ToList(),
+            InaccessibleDirectories = [],
+        };
     }
+}
+
+/// <summary>
+/// Selects the model discovery implementation for the current platform. Native
+/// Linux operation must always use real file-system discovery; the simulated
+/// mock catalogue is intentionally limited to Windows development.
+/// </summary>
+public static class ModelDiscoveryFactory
+{
+    /// <summary>
+    /// True when the simulated mock catalogue may be used as a discovery source.
+    /// Always false on Linux so native deployment never shows simulated inventory.
+    /// </summary>
+    public static bool SimulatedDiscoveryAllowed => !OperatingSystem.IsLinux();
+
+    /// <summary>
+    /// Creates the discovery implementation. The mock catalogue is returned only
+    /// when it is both preferred and allowed on the current platform.
+    /// </summary>
+    public static IGGUFModelDiscovery Create(bool preferSimulated, bool allowSimulated) =>
+        preferSimulated && allowSimulated
+            ? new MockGGUFModelDiscovery()
+            : new FileSystemGGUFModelDiscovery();
 }
 
 /// <summary>Best-effort quantisation label extraction from GGUF file names.</summary>
@@ -141,6 +220,22 @@ public static partial class GGUFFileNames
     [GeneratedRegex("(?<![A-Za-z0-9])(?:I?Q\\d+[A-Za-z0-9_]*|BF16|F16|F32)", RegexOptions.IgnoreCase)]
     private static partial Regex QuantisationRegex();
 
+    /// <summary>Matches split-model shard suffixes such as "-00002-of-00002.gguf".</summary>
+    private static readonly System.Text.RegularExpressions.Regex SplitShardPattern =
+        new("-(\\d+)-of-\\d+\\.gguf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     public static string? ExtractQuantisation(string fileName) =>
         QuantisationRegex().Match(fileName) is { Success: true } match ? match.Value : null;
+
+    /// <summary>
+    /// True for secondary split-model shards (for example model-00002-of-00003.gguf).
+    /// The primary shard (index 1) is a loadable entry point: llama.cpp loads the
+    /// remaining shards from it automatically, so secondary shards must never be
+    /// offered as independently loadable models.
+    /// </summary>
+    public static bool IsSecondarySplitShard(string fileName) =>
+        SplitShardPattern.Match(fileName) is { Success: true } match
+        && long.TryParse(match.Groups[1].Value, out var index)
+        && index > 1;
 }

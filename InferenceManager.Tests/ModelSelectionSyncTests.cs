@@ -111,6 +111,73 @@ public sealed class ModelSelectionSyncTests : IDisposable
     }
 
     [Fact]
+    public void RefreshingDiscoveryReplacesStaleInventoryWithActualFiles()
+    {
+        var services = CreateServices();
+        var models = new ModelsViewModel(services);
+
+        var directory = Path.Combine(_directory, "AI Models", "lmstudio-community");
+        Directory.CreateDirectory(directory);
+        var modelPath = Path.Combine(directory, "Qwen4-35B-A3B-Q4_K_M.gguf");
+        File.WriteAllBytes(modelPath, new byte[64]);
+
+        models.SearchDirectoriesText = directory;
+        models.DiscoverModelsCommand.Execute(null);
+        Assert.Single(models.DiscoveredModels);
+        Assert.Equal(modelPath, models.DiscoveredModels[0].FilePath);
+
+        // The file disappears on disk: a refresh must replace the stale result.
+        File.Delete(modelPath);
+        models.DiscoverModelsCommand.Execute(null);
+        Assert.Empty(models.DiscoveredModels);
+        Assert.Contains("No GGUF model files found", models.SelectionStatusText);
+    }
+
+    [Fact]
+    public void SearchDirectoriesEnteredOnModelsPagePersistThroughSettingsStore()
+    {
+        var services = CreateServices();
+        var models = new ModelsViewModel(services);
+
+        var directory = Path.Combine(_directory, "model library");
+        Directory.CreateDirectory(directory);
+        models.SearchDirectoriesText = directory + Environment.NewLine + Path.Combine(_directory, "absent");
+        models.DiscoverModelsCommand.Execute(null);
+
+        Assert.Contains(directory, services.Settings.ModelSearchDirectories);
+        // Inaccessible directories are reported but never corrupt the search list.
+        Assert.Contains(Path.Combine(_directory, "absent"), models.SelectionStatusText, StringComparison.Ordinal);
+
+        services.SettingsStore.Save(services.Settings);
+        var reloaded = new SettingsStore(_directory).Load();
+        Assert.Equal<string>(services.Settings.ModelSearchDirectories, reloaded.ModelSearchDirectories);
+    }
+
+    [Fact]
+    public void DiscoveredPathWithSpacesPropagatesExactlyToSelectionAndLaunchArguments()
+    {
+        var services = CreateServices();
+        var models = new ModelsViewModel(services);
+
+        var directory = Path.Combine(_directory, "AI Models", "LM Studio");
+        Directory.CreateDirectory(directory);
+        var modelPath = Path.Combine(directory, "Qwen4-35B-A3B-Q4_K_M.gguf");
+        File.WriteAllBytes(modelPath, new byte[64]);
+
+        models.SearchDirectoriesText = directory;
+        models.DiscoverModelsCommand.Execute(null);
+        models.SelectedModel = models.DiscoveredModels.Single();
+        models.UseSelectedModelCommand.Execute(null);
+
+        Assert.Equal(modelPath, services.Settings.SelectedModelPath);
+
+        var arguments = LaunchCommandBuilder.BuildArguments(services.Settings).ToList();
+        var index = arguments.IndexOf("--model");
+        Assert.True(index >= 0);
+        Assert.Equal(modelPath, arguments[index + 1]);
+    }
+
+    [Fact]
     public void ApiKeyRedactionIsPreservedInPairedCommandPreview()
     {
         var services = CreateServices();

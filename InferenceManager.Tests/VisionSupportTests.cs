@@ -55,9 +55,10 @@ public sealed class VisionSupportTests : IDisposable
         string? basename = null,
         bool hasVisionEncoder = false,
         string? projectorType = null,
-        ulong projectionDimension = 0)
+        ulong projectionDimension = 0,
+        string? directory = null)
     {
-        var path = FilePath(name);
+        var path = directory is null ? FilePath(name) : Path.Combine(directory, name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
         using var stream = File.Create(path);
@@ -874,6 +875,60 @@ public sealed class VisionSupportTests : IDisposable
         Assert.Equal(Path.Combine(models, "mmproj-Qwen4-35B-A3B-BF16.gguf"), services.Settings.SelectedProjectorPath);
         Assert.False(services.Settings.EnableVision);
         Assert.True(configuration.IsVisionToggleEnabled);
+    }
+
+    [Fact]
+    public void VisionCapabilityIsReEvaluatedWhenModelSelectionChangesOnModelsPage()
+    {
+        var services = CreateServices();
+        services.Settings.LlamaServerPath = "/opt/llama.cpp/llama-server";
+        var configuration = new ConfigurationViewModel(services);
+        Assert.StartsWith("Capability not verified", configuration.VisionStatusText, StringComparison.Ordinal);
+
+        // Real discovery of a synthetic vision-capable model on the Models page.
+        var modelPath = WriteSyntheticGguf("vision-model.gguf", "qwen2vl");
+        var models = new ModelsViewModel(services);
+        models.SearchDirectoriesText = _directory;
+        models.DiscoverModelsCommand.Execute(null);
+
+        var discovered = Assert.Single(models.DiscoveredModels);
+        Assert.Equal(modelPath, discovered.FilePath);
+        models.SelectedModel = discovered;
+        models.UseSelectedModelCommand.Execute(null);
+
+        // The Configuration page re-evaluates immediately: the selected model's
+        // metadata establishes vision capability without any restart.
+        Assert.Equal(modelPath, services.Settings.SelectedModelPath);
+        Assert.StartsWith("Vision capable", configuration.VisionStatusText, StringComparison.Ordinal);
+        Assert.False(configuration.EnableVision);
+    }
+
+    [Fact]
+    public void ProjectorDiscoveryUsesSearchDirectoriesEnteredOnModelsPage()
+    {
+        var services = CreateServices();
+        services.Settings.LlamaServerPath = "/opt/llama.cpp/llama-server";
+        var configuration = new ConfigurationViewModel(services);
+
+        var modelsDirectory = FilePath("AI Models");
+        Directory.CreateDirectory(modelsDirectory);
+        WriteSyntheticGguf("Qwen4-35B-A3B-Q4_K_M.gguf", "qwen35", type: "model", basename: "Qwen4",
+            directory: modelsDirectory);
+        var projectorPath = WriteSyntheticGguf("mmproj-Qwen4-35B-A3B-BF16.gguf", "clip",
+            type: "mmproj", basename: "Qwen4", hasVisionEncoder: true, directory: modelsDirectory);
+
+        var models = new ModelsViewModel(services);
+        models.SearchDirectoriesText = modelsDirectory;
+        models.DiscoverModelsCommand.Execute(null);
+
+        // The projector never appears in the selectable main-model inventory.
+        var discovered = Assert.Single(models.DiscoveredModels);
+        Assert.DoesNotContain("mmproj", discovered.FileName, StringComparison.OrdinalIgnoreCase);
+        models.SelectedModel = discovered;
+        models.UseSelectedModelCommand.Execute(null);
+
+        configuration.DiscoverProjectorsCommand.Execute(null);
+        Assert.Equal(projectorPath, services.Settings.SelectedProjectorPath);
     }
 }
 
