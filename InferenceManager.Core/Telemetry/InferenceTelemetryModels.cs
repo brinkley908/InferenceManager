@@ -141,6 +141,13 @@ public sealed record InferenceTelemetrySnapshot
     /// <summary>Context occupancy in tokens after the most recent completed request.</summary>
     public long? LastContextTokensOccupied { get; init; }
 
+    /// <summary>
+    /// Slot identifier the displayed context occupancy measurement belongs to,
+    /// when the backend attributed the completing request to a specific slot.
+    /// Null when the measurement is unattributed or unavailable.
+    /// </summary>
+    public int? LastContextOccupancySlotId { get; init; }
+
     /// <summary>Occupancy against per-slot capacity, in percent; null when either side is unknown.</summary>
     public double? LastContextUtilizationPercent { get; init; }
 

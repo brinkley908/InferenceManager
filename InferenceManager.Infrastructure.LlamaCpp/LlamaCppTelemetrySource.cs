@@ -52,6 +52,7 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
     private long? _lastRequestGeneratedTokens;
     private bool? _lastRequestTruncated;
     private long? _lastContextTokensOccupied;
+    private int? _lastContextOccupancySlotId;
     private double? _lastPrefixSimilarity;
     private System.DateTimeOffset? _lastRequestCompletedUtc;
 
@@ -149,6 +150,7 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
             _lastRequestGeneratedTokens = null;
             _lastRequestTruncated = null;
             _lastContextTokensOccupied = null;
+            _lastContextOccupancySlotId = null;
             _lastPrefixSimilarity = null;
             _lastRequestCompletedUtc = null;
             _generationStatistics.Reset();
@@ -466,6 +468,7 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
 
             case RequestStoppedObservation stopped:
                 _lastContextTokensOccupied = stopped.ContextTokens;
+                _lastContextOccupancySlotId = stopped.SlotId;
                 _lastRequestTruncated = stopped.Truncated;
                 ClearInFlight(observation.SlotId);
                 ClearLiveMeasurements(observation.SlotId);
@@ -857,6 +860,7 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
             LastRequestGeneratedTokens = _lastRequestGeneratedTokens,
             LastRequestTruncated = _lastRequestTruncated,
             LastContextTokensOccupied = _lastContextTokensOccupied,
+            LastContextOccupancySlotId = _lastContextOccupancySlotId,
             LastContextUtilizationPercent = _lastContextTokensOccupied.HasValue && capacity is > 0
                 ? System.Math.Clamp(_lastContextTokensOccupied.Value / (double)capacity.Value * 100.0, 0, 100)
                 : null,

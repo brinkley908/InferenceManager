@@ -9,25 +9,23 @@ namespace InferenceManager.UI.ViewModels;
 public static class ThroughputText
 {
     /// <summary>
-    /// Current live throughput text: the measured rate while the phase is
-    /// active, "Idle" when telemetry collection is active but the phase is
-    /// inactive, or the not-available placeholder when not collecting. Never
-    /// rendered as zero.
+    /// Current live throughput text: the measured rate (one decimal place, no
+    /// unit — the card heading carries the unit) while the phase is active,
+    /// "Idle" when telemetry collection is active but the phase is inactive, or
+    /// the not-available placeholder when not collecting. Never rendered as a
+    /// fabricated zero.
     /// </summary>
     public static string Current(double? tokensPerSecond, bool isCollecting) =>
         tokensPerSecond.HasValue && double.IsFinite(tokensPerSecond.Value)
-            ? MetricFormat.FormatRate(tokensPerSecond)
+            ? MetricFormat.FormatRateValue(tokensPerSecond)
             : isCollecting
                 ? "Idle"
                 : MetricFormat.NotAvailable;
 
     /// <summary>
-    /// One consistent line with the minimum, maximum, token-weighted average and
-    /// last completed request throughputs since the statistics reset.
+    /// Plain single-decimal text for a statistical value (Min, Max, Avg, Last).
+    /// Null renders as the not-available placeholder, never as zero.
     /// </summary>
-    public static string StatisticsLine(ThroughputStatistics statistics) =>
-        "Min " + MetricFormat.FormatRate(statistics.MinimumTokensPerSecond)
-        + "  ·  Max " + MetricFormat.FormatRate(statistics.MaximumTokensPerSecond)
-        + "  ·  Avg " + MetricFormat.FormatRate(statistics.AverageTokensPerSecond)
-        + "  ·  Last " + MetricFormat.FormatRate(statistics.LastRequestTokensPerSecond);
+    public static string Statistic(double? tokensPerSecond) =>
+        MetricFormat.FormatRateValue(tokensPerSecond);
 }

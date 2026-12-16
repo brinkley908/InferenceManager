@@ -27,10 +27,25 @@ public sealed class AppServices : IDisposable
         InferenceTelemetry = new LlamaCppTelemetrySource();
         TelemetryCoordinator = new ServerTelemetryCoordinator(ServerController, InferenceTelemetry, Settings.Monitoring);
 
+        // Shared inference activity state machine: derives one accurate activity
+        // description from real lifecycle and telemetry evidence. The periodic
+        // tick keeps elapsed-time displays updating during periods without
+        // telemetry events.
+        ActivityMonitor = new InferenceActivityMonitor(null, Settings.Monitoring, TimeSpan.FromSeconds(1));
+        ServerController.StateChanged += OnServerStateChanged;
+        InferenceTelemetry.TelemetryUpdated += OnTelemetrySnapshot;
+        Settings.Monitoring.MetricsChanged += OnMonitoringMetricsChanged;
+
         // Sampling interval changes take effect immediately, without restarting
         // anything: the monitor reads its interval on every tick.
         Settings.Monitoring.PropertyChanged += OnMonitoringPropertyChanged;
     }
+
+    private void OnServerStateChanged(ServerState state) => ActivityMonitor.ObserveState(state);
+
+    private void OnTelemetrySnapshot(InferenceTelemetrySnapshot snapshot) => ActivityMonitor.Observe(snapshot);
+
+    private void OnMonitoringMetricsChanged() => ActivityMonitor.ObserveMonitoringChanged();
 
     private void OnMonitoringPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -59,6 +74,13 @@ public sealed class AppServices : IDisposable
     public ServerTelemetryCoordinator TelemetryCoordinator { get; }
 
     /// <summary>
+    /// Shared inference activity state machine consumed by both the dashboard
+    /// and monitoring pages, so they always display the same activity state,
+    /// counters and elapsed timings.
+    /// </summary>
+    public InferenceActivityMonitor ActivityMonitor { get; }
+
+    /// <summary>
     /// Background hardware sampler, or null when the current platform provides
     /// no real hardware telemetry. Sampling is completely independent of the
     /// inference server lifecycle.
@@ -73,6 +95,10 @@ public sealed class AppServices : IDisposable
     public void Dispose()
     {
         Settings.Monitoring.PropertyChanged -= OnMonitoringPropertyChanged;
+        ServerController.StateChanged -= OnServerStateChanged;
+        InferenceTelemetry.TelemetryUpdated -= OnTelemetrySnapshot;
+        Settings.Monitoring.MetricsChanged -= OnMonitoringMetricsChanged;
+        ActivityMonitor.Dispose();
         TelemetryCoordinator.Dispose();
         HardwareMonitor?.Dispose();
         InferenceTelemetry.Dispose();

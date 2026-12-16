@@ -95,6 +95,52 @@ public static class MetricFormat
             : NotAvailable;
 
     /// <summary>
+    /// Formats a throughput value as a plain number with exactly one decimal
+    /// place (trailing zeros included), e.g. "12.0". Used inside card layouts
+    /// where the unit is carried by the card heading rather than each value.
+    /// Null values render as the not-available placeholder, never as zero.
+    /// </summary>
+    public static string FormatRateValue(double? tokensPerSecond) =>
+        tokensPerSecond.HasValue && double.IsFinite(tokensPerSecond.Value)
+            ? tokensPerSecond.Value.ToString("0.0", Invariant)
+            : NotAvailable;
+
+    /// <summary>Context occupancy warning band, derived from an occupancy percentage.</summary>
+    public enum OccupancyWarningLevel
+    {
+        /// <summary>Occupancy is unavailable.</summary>
+        None = 0,
+        /// <summary>Occupancy is at or above 80 %.</summary>
+        Elevated = 1,
+        /// <summary>Occupancy is at or above 90 %.</summary>
+        High = 2,
+        /// <summary>Occupancy is at or above 95 %.</summary>
+        Critical = 3,
+    }
+
+    /// <summary>
+    /// Classifies a context occupancy percentage (0–100) into a warning band.
+    /// Null occupancy yields <see cref="OccupancyWarningLevel.None"/>; the value
+    /// is clamped into range before classification.
+    /// </summary>
+    public static OccupancyWarningLevel GetOccupancyWarningLevel(double? percent)
+    {
+        if (!percent.HasValue || !double.IsFinite(percent.Value))
+        {
+            return OccupancyWarningLevel.None;
+        }
+
+        var clamped = System.Math.Clamp(percent.Value, 0, 100);
+        return clamped >= 95
+            ? OccupancyWarningLevel.Critical
+            : clamped >= 90
+                ? OccupancyWarningLevel.High
+                : clamped >= 80
+                    ? OccupancyWarningLevel.Elevated
+                    : OccupancyWarningLevel.None;
+    }
+
+    /// <summary>
     /// Formats a duration for statistics-window display, e.g. "3m 12s". Negative
     /// durations render as the not-available placeholder.
     /// </summary>

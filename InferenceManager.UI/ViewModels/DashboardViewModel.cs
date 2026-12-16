@@ -25,12 +25,19 @@ public sealed partial class DashboardViewModel : ViewModelBase
         nameof(CpuUtilizationValue),
         nameof(CpuUtilizationProgress),
         nameof(GenerationCurrentText),
-        nameof(GenerationStatisticsText),
+        nameof(GenerationMinText),
+        nameof(GenerationMaxText),
+        nameof(GenerationAvgText),
+        nameof(GenerationLastText),
         nameof(PromptCurrentText),
-        nameof(PromptStatisticsText),
+        nameof(PromptLastText),
         nameof(StatisticsWindowText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
+        nameof(ContextOccupancyPercentText),
+        nameof(ContextOccupancyDetailText),
+        nameof(HasContextOccupancy),
+        nameof(ContextOccupancyWarningLevel),
         nameof(ActiveSlotsText),
         nameof(IsRunning),
         nameof(OperationModeText),
@@ -41,14 +48,32 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(
         nameof(GenerationCurrentText),
-        nameof(GenerationStatisticsText),
+        nameof(GenerationMinText),
+        nameof(GenerationMaxText),
+        nameof(GenerationAvgText),
+        nameof(GenerationLastText),
         nameof(PromptCurrentText),
-        nameof(PromptStatisticsText),
+        nameof(PromptLastText),
         nameof(StatisticsWindowText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
+        nameof(ContextOccupancyPercentText),
+        nameof(ContextOccupancyDetailText),
+        nameof(HasContextOccupancy),
+        nameof(ContextOccupancyWarningLevel),
         nameof(ActiveSlotsText))]
     private InferenceTelemetrySnapshot _inferenceTelemetry = InferenceTelemetrySnapshot.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(ActivityStateText),
+        nameof(ActivitySlotsText),
+        nameof(CompletedRequestsText),
+        nameof(ActiveRequestDurationText),
+        nameof(SinceLastActivityText),
+        nameof(ServerUptimeText),
+        nameof(StatisticsWindowText))]
+    private InferenceActivityStatus _activityStatus = InferenceActivityStatus.Empty;
 
     private readonly InferenceServerController? _controller;
     private readonly Action<Action> _uiPost;
@@ -93,7 +118,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         Action<Action> uiPost,
         HardwareMonitorService? hardwareMonitor = null,
         InferenceServerSettings? settings = null,
-        IServerTelemetrySource? telemetry = null)
+        IServerTelemetrySource? telemetry = null,
+        InferenceActivityMonitor? activityMonitor = null)
     {
         _controller = controller ?? throw new ArgumentNullException(nameof(controller));
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
@@ -116,6 +142,11 @@ public sealed partial class DashboardViewModel : ViewModelBase
         if (telemetry is not null)
         {
             telemetry.TelemetryUpdated += OnTelemetryUpdated;
+        }
+        if (activityMonitor is not null)
+        {
+            activityMonitor.ActivityChanged += OnActivityChanged;
+            ActivityStatus = activityMonitor.Status;
         }
         _controller.StateChanged += OnControllerStateChanged;
         _controller.LogLineReceived += OnControllerLogLine;
@@ -300,8 +331,17 @@ public sealed partial class DashboardViewModel : ViewModelBase
         InferenceTelemetry.GenerationStatistics.CurrentTokensPerSecond,
         InferenceTelemetry.IsCollecting);
 
-    /// <summary>Generation minimum, maximum, token-weighted average and last completed request.</summary>
-    public string GenerationStatisticsText => ThroughputText.StatisticsLine(InferenceTelemetry.GenerationStatistics);
+    /// <summary>Lowest valid generation throughput since the statistics reset.</summary>
+    public string GenerationMinText => ThroughputText.Statistic(InferenceTelemetry.GenerationStatistics.MinimumTokensPerSecond);
+
+    /// <summary>Highest valid generation throughput since the statistics reset.</summary>
+    public string GenerationMaxText => ThroughputText.Statistic(InferenceTelemetry.GenerationStatistics.MaximumTokensPerSecond);
+
+    /// <summary>Token-weighted average generation throughput since the statistics reset.</summary>
+    public string GenerationAvgText => ThroughputText.Statistic(InferenceTelemetry.GenerationStatistics.AverageTokensPerSecond);
+
+    /// <summary>Generation throughput of the most recent completed request.</summary>
+    public string GenerationLastText => ThroughputText.Statistic(InferenceTelemetry.GenerationStatistics.LastRequestTokensPerSecond);
 
     /// <summary>
     /// Current prompt processing throughput, with the same semantics as
@@ -311,8 +351,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         InferenceTelemetry.PromptProcessingStatistics.CurrentTokensPerSecond,
         InferenceTelemetry.IsCollecting);
 
-    /// <summary>Prompt processing minimum, maximum, token-weighted average and last completed request.</summary>
-    public string PromptStatisticsText => ThroughputText.StatisticsLine(InferenceTelemetry.PromptProcessingStatistics);
+    /// <summary>Prompt processing throughput of the most recent completed request.</summary>
+    public string PromptLastText => ThroughputText.Statistic(InferenceTelemetry.PromptProcessingStatistics.LastRequestTokensPerSecond);
 
     /// <summary>Elapsed duration of the current statistics collection window.</summary>
     public string StatisticsWindowText => InferenceTelemetry.StatisticsResetUtc.HasValue
@@ -335,11 +375,58 @@ public sealed partial class DashboardViewModel : ViewModelBase
         InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
         InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity);
 
+    /// <summary>
+    /// Occupancy percentage driving the context occupancy card. The progress bar
+    /// and this percentage always come from the same value.
+    /// </summary>
+    private double? ContextOccupancyPercentValue =>
+        InferenceTelemetry.LastContextUtilizationPercent ?? ContextUtilizationProgress;
+
+    /// <summary>Prominent occupancy percentage; the not-available placeholder when unmeasured.</summary>
+    public string ContextOccupancyPercentText =>
+        ContextOccupancyPercentValue.HasValue
+            ? MetricFormat.FormatPercent(ContextOccupancyPercentValue)
+            : MetricFormat.NotAvailable;
+
+    /// <summary>False while occupancy is unavailable; hides the progress bar.</summary>
+    public bool HasContextOccupancy => ContextOccupancyPercentValue.HasValue;
+
+    /// <summary>Occupancy warning band: 0 normal, 1 ≥ 80 %, 2 ≥ 90 %, 3 ≥ 95 %.</summary>
+    public int ContextOccupancyWarningLevel =>
+        (int)MetricFormat.GetOccupancyWarningLevel(ContextOccupancyPercentValue);
+
+    /// <summary>Occupied tokens, capacity, measurement basis and slot attribution.</summary>
+    public string ContextOccupancyDetailText => InferenceActivityText.OccupancyDetailText(
+        InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
+        InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity,
+        InferenceTelemetry.ActiveSlots,
+        InferenceTelemetry.LastContextOccupancySlotId);
+
     /// <summary>Slots currently processing a request out of the configured slot count.</summary>
     public string ActiveSlotsText =>
         MetricFormat.FormatSlotPair(
             InferenceTelemetry.ActiveSlots ?? Snapshot.ActiveSlots,
             InferenceTelemetry.ConfiguredSlots ?? Snapshot.TotalSlots);
+
+    // ---- Inference activity indicator (shared state machine) ----
+
+    /// <summary>Current inferred inference activity.</summary>
+    public string ActivityStateText => InferenceActivityText.StateText(ActivityStatus);
+
+    /// <summary>Active / configured inference slots.</summary>
+    public string ActivitySlotsText => InferenceActivityText.SlotsText(ActivityStatus);
+
+    /// <summary>Completed inference request count for the current window.</summary>
+    public string CompletedRequestsText => InferenceActivityText.CompletedRequestsText(ActivityStatus);
+
+    /// <summary>Elapsed duration of the current contiguous activity burst.</summary>
+    public string ActiveRequestDurationText => InferenceActivityText.ActiveRequestDurationText(ActivityStatus);
+
+    /// <summary>Time since the last observed inference activity.</summary>
+    public string SinceLastActivityText => InferenceActivityText.SinceLastActivityText(ActivityStatus);
+
+    /// <summary>Uptime of the current managed server instance.</summary>
+    public string ServerUptimeText => InferenceActivityText.ServerUptimeText(ActivityStatus);
 
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task Start()
@@ -424,6 +511,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
         _uiPost(() => InferenceTelemetry = snapshot);
     }
+
+    private void OnActivityChanged(InferenceActivityStatus status) => _uiPost(() => ActivityStatus = status);
 
     private void OnControllerStateChanged(ServerState state)
     {

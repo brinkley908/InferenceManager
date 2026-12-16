@@ -46,18 +46,36 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(
         nameof(GenerationCurrentText),
-        nameof(GenerationStatisticsText),
+        nameof(GenerationMinText),
+        nameof(GenerationMaxText),
+        nameof(GenerationAvgText),
+        nameof(GenerationLastText),
         nameof(PromptCurrentText),
-        nameof(PromptStatisticsText),
+        nameof(PromptLastText),
         nameof(StatisticsWindowText),
         nameof(ActiveSlotsText),
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
+        nameof(ContextOccupancyPercentText),
+        nameof(ContextOccupancyDetailText),
+        nameof(HasContextOccupancy),
+        nameof(ContextOccupancyWarningLevel),
         nameof(PrefixSimilarityText),
         nameof(TruncationText),
         nameof(KvCacheText),
         nameof(InferenceTelemetryStatusText))]
     private InferenceTelemetrySnapshot _inferenceTelemetry = InferenceTelemetrySnapshot.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(ActivityStateText),
+        nameof(ActivitySlotsText),
+        nameof(CompletedRequestsText),
+        nameof(ActiveRequestDurationText),
+        nameof(SinceLastActivityText),
+        nameof(ServerUptimeText),
+        nameof(StatisticsWindowText))]
+    private InferenceActivityStatus _activityStatus = InferenceActivityStatus.Empty;
 
     public MonitoringViewModel()
         : this(null)
@@ -92,12 +110,27 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     /// meter visibility and telemetry display refresh.
     /// </summary>
     public MonitoringViewModel(HardwareMonitorService? monitor, Action<Action> uiPost, IServerTelemetrySource? telemetry, MonitoringSettings? monitoringSettings)
+        : this(monitor, uiPost, telemetry, monitoringSettings, null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the monitoring section with the shared inference activity monitor
+    /// that derives the activity indicator from lifecycle and telemetry evidence.
+    /// </summary>
+    public MonitoringViewModel(HardwareMonitorService? monitor, Action<Action> uiPost, IServerTelemetrySource? telemetry, MonitoringSettings? monitoringSettings, InferenceActivityMonitor? activityMonitor)
     {
         _monitor = monitor;
         _uiPost = uiPost ?? throw new ArgumentNullException(nameof(uiPost));
         _telemetry = telemetry;
         _monitoringSettings = monitoringSettings ?? new MonitoringSettings();
         _monitoringSettings.MetricsChanged += OnMonitoringMetricsChanged;
+
+        if (activityMonitor is not null)
+        {
+            activityMonitor.ActivityChanged += OnActivityChanged;
+            ActivityStatus = activityMonitor.Status;
+        }
 
         if (_monitor is not null)
         {
@@ -210,16 +243,25 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         Telemetry.GenerationStatistics.CurrentTokensPerSecond,
         Telemetry.IsCollecting);
 
-    /// <summary>Generation minimum, maximum, token-weighted average and last completed request.</summary>
-    public string GenerationStatisticsText => ThroughputText.StatisticsLine(Telemetry.GenerationStatistics);
+    /// <summary>Lowest valid generation throughput since the statistics reset.</summary>
+    public string GenerationMinText => ThroughputText.Statistic(Telemetry.GenerationStatistics.MinimumTokensPerSecond);
+
+    /// <summary>Highest valid generation throughput since the statistics reset.</summary>
+    public string GenerationMaxText => ThroughputText.Statistic(Telemetry.GenerationStatistics.MaximumTokensPerSecond);
+
+    /// <summary>Token-weighted average generation throughput since the statistics reset.</summary>
+    public string GenerationAvgText => ThroughputText.Statistic(Telemetry.GenerationStatistics.AverageTokensPerSecond);
+
+    /// <summary>Generation throughput of the most recent completed request.</summary>
+    public string GenerationLastText => ThroughputText.Statistic(Telemetry.GenerationStatistics.LastRequestTokensPerSecond);
 
     /// <summary>Current prompt processing throughput, with the same semantics as generation.</summary>
     public string PromptCurrentText => ThroughputText.Current(
         Telemetry.PromptProcessingStatistics.CurrentTokensPerSecond,
         Telemetry.IsCollecting);
 
-    /// <summary>Prompt processing minimum, maximum, token-weighted average and last completed request.</summary>
-    public string PromptStatisticsText => ThroughputText.StatisticsLine(Telemetry.PromptProcessingStatistics);
+    /// <summary>Prompt processing throughput of the most recent completed request.</summary>
+    public string PromptLastText => ThroughputText.Statistic(Telemetry.PromptProcessingStatistics.LastRequestTokensPerSecond);
 
     /// <summary>Elapsed duration of the current statistics collection window.</summary>
     public string StatisticsWindowText => Telemetry.StatisticsResetUtc.HasValue
@@ -248,6 +290,54 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         : MetricFormat.NotAvailable;
 
     public double? ContextUtilizationProgress => Telemetry.LastContextUtilizationPercent;
+
+    /// <summary>
+    /// Occupancy percentage driving the context occupancy card. The progress bar
+    /// and this percentage always come from the same value.
+    /// </summary>
+    private double? ContextOccupancyPercentValue => Telemetry.LastContextUtilizationPercent;
+
+    /// <summary>Prominent occupancy percentage; the not-available placeholder when unmeasured.</summary>
+    public string ContextOccupancyPercentText =>
+        ContextOccupancyPercentValue.HasValue
+            ? MetricFormat.FormatPercent(ContextOccupancyPercentValue)
+            : MetricFormat.NotAvailable;
+
+    /// <summary>False while occupancy is unavailable; hides the progress bar.</summary>
+    public bool HasContextOccupancy => ContextOccupancyPercentValue.HasValue;
+
+    /// <summary>Occupancy warning band: 0 normal, 1 ≥ 80 %, 2 ≥ 90 %, 3 ≥ 95 %.</summary>
+    public int ContextOccupancyWarningLevel =>
+        (int)MetricFormat.GetOccupancyWarningLevel(ContextOccupancyPercentValue);
+
+    /// <summary>Occupied tokens, capacity, measurement basis and slot attribution.</summary>
+    public string ContextOccupancyDetailText => InferenceActivityText.OccupancyDetailText(
+        Telemetry.LastContextTokensOccupied,
+        Telemetry.PerSlotContextCapacityTokens,
+        Telemetry.ActiveSlots,
+        Telemetry.LastContextOccupancySlotId);
+
+    // ---- Inference activity indicator (shared state machine) ----
+
+    /// <summary>Current inferred inference activity.</summary>
+    public string ActivityStateText => InferenceActivityText.StateText(ActivityStatus);
+
+    /// <summary>Active / configured inference slots.</summary>
+    public string ActivitySlotsText => InferenceActivityText.SlotsText(ActivityStatus);
+
+    /// <summary>Completed inference request count for the current window.</summary>
+    public string CompletedRequestsText => InferenceActivityText.CompletedRequestsText(ActivityStatus);
+
+    /// <summary>Elapsed duration of the current contiguous activity burst.</summary>
+    public string ActiveRequestDurationText => InferenceActivityText.ActiveRequestDurationText(ActivityStatus);
+
+    /// <summary>Time since the last observed inference activity.</summary>
+    public string SinceLastActivityText => InferenceActivityText.SinceLastActivityText(ActivityStatus);
+
+    /// <summary>Uptime of the current managed server instance.</summary>
+    public string ServerUptimeText => InferenceActivityText.ServerUptimeText(ActivityStatus);
+
+    private void OnActivityChanged(InferenceActivityStatus status) => _uiPost(() => ActivityStatus = status);
 
     /// <summary>Most recent prefix (LCP) similarity, when the backend reported one.</summary>
     public string PrefixSimilarityText => Telemetry.LastPrefixSimilarity.HasValue
