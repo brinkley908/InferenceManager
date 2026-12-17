@@ -39,6 +39,7 @@ public enum MonitoringMetric
     SlotActivity = 10,
     PrefixCache = 11,
     Truncation = 12,
+    KvCacheUtilization = 13,
 }
 
 /// <summary>

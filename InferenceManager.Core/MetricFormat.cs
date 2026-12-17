@@ -30,6 +30,16 @@ public static class MetricFormat
     public static string FormatPercent(double? value) =>
         value.HasValue ? value.Value.ToString("0.#", Invariant) + " %" : NotAvailable;
 
+    /// <summary>
+    /// Formats a percentage value with exactly one decimal place including trailing zeros,
+    /// e.g. "80.0 %". Used for the ContextOccupancyCard percentage display.
+    /// Null or non-finite values render as the not-available placeholder.
+    /// </summary>
+    public static string FormatPercentWithTrailingZeros(double? value) =>
+        value.HasValue && double.IsFinite(value.Value)
+            ? value.Value.ToString("0.0", Invariant) + " %"
+            : NotAvailable;
+
     public static string FormatMegabytes(double? megabytes)
     {
         if (!megabytes.HasValue)

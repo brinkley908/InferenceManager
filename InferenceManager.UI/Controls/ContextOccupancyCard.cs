@@ -7,8 +7,8 @@ namespace InferenceManager.UI.Controls;
 
 /// <summary>
 /// Context occupancy card: a prominent occupancy percentage, the supporting
-/// occupied-token count against the configured per-slot capacity, a thick
-/// horizontal progress bar whose value and displayed percentage always agree,
+/// occupied-token count against the configured per-slot capacity, a 14-pixel
+/// horizontal occupancy indicator whose value and displayed percentage always agree,
 /// and restrained warning colours at the 80 %, 90 % and 95 % thresholds. The
 /// displayed measurement always describes the most recent completed request;
 /// the basis and slot attribution text say so explicitly. Per-slot context
@@ -16,18 +16,90 @@ namespace InferenceManager.UI.Controls;
 /// </summary>
 public partial class ContextOccupancyCard : UserControl
 {
-    // Restrained warning palette: neutral below 80 %, then amber, orange, red.
-    private static readonly IBrush NormalBrush = CreateFrozenBrush("#FF3E7C5A");
-    private static readonly IBrush ElevatedBrush = CreateFrozenBrush("#FFB59A3A");
-    private static readonly IBrush HighBrush = CreateFrozenBrush("#FFC97B32");
-    private static readonly IBrush CriticalBrush = CreateFrozenBrush("#FFC94A3E");
+    /// <summary>Height, in device-independent pixels, of the indicator track and its fill.</summary>
+    public const double IndicatorHeight = 14;
 
-    private static IBrush CreateFrozenBrush(string hex) => new SolidColorBrush(Color.Parse(hex));
+    // Restrained warning palette: neutral below 80 %, then amber, orange, red.
+    private static readonly IBrush NormalBrush = new SolidColorBrush(Color.Parse("#FF3E7C5A"));
+    private static readonly IBrush ElevatedBrush = new SolidColorBrush(Color.Parse("#FFB59A3A"));
+    private static readonly IBrush HighBrush = new SolidColorBrush(Color.Parse("#FFC97B32"));
+    private static readonly IBrush CriticalBrush = new SolidColorBrush(Color.Parse("#FFC94A3E"));
+
+    private Border? _occupancyTrack;
+    private Border? _occupancyFill;
+    private TextBlock? _occupiedCapacityLine;
 
     public ContextOccupancyCard()
     {
         InitializeComponent();
+        _occupancyTrack = this.FindControl<Border>("occupancyTrack");
+        _occupancyFill = this.FindControl<Border>("occupancyFill");
+        _occupiedCapacityLine = this.FindControl<TextBlock>("occupiedCapacityLine");
+
+        // Keep the fill width proportional to the current track width. Re-evaluated on
+        // resize (track bounds changes) and whenever the occupancy value changes.
+        if (_occupancyFill is not null)
+        {
+            this.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == ValueProperty)
+                {
+                    UpdateFillWidth();
+                }
+            };
+            if (_occupancyTrack is not null)
+            {
+                _occupancyTrack.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == BoundsProperty)
+                    {
+                        UpdateFillWidth();
+                    }
+                };
+            }
+        }
+
+        // The occupied/capacity detail line is hidden while no genuine token counts
+        // exist, avoiding a placeholder row and stray spacing in the layout.
+        this.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == OccupiedCapacityTextProperty)
+            {
+                UpdateOccupiedCapacityLineVisibility();
+            }
+        };
+        UpdateOccupiedCapacityLineVisibility();
+
         InvalidateVisualBrush();
+    }
+
+    private void UpdateOccupiedCapacityLineVisibility()
+    {
+        if (_occupiedCapacityLine is not null)
+        {
+            _occupiedCapacityLine.IsVisible = !string.IsNullOrEmpty(OccupiedCapacityText);
+        }
+    }
+
+    /// <summary>
+    /// Computes the fill width for an occupancy percentage: the percentage is clamped to
+    /// [0, 100] and scaled against the laid-out track width. Returns 0 for unavailable
+    /// inputs (NaN), a non-positive percentage or an un-laid-out (zero or negative) track.
+    /// </summary>
+    public static double CalculateFillWidth(double percent, double trackWidth)
+    {
+        if (double.IsNaN(percent) || percent <= 0)
+        {
+            return 0;
+        }
+
+        if (double.IsNaN(trackWidth) || trackWidth <= 0 || double.IsInfinity(trackWidth))
+        {
+            return 0;
+        }
+
+        var clamped = Math.Min(percent, 100);
+        return trackWidth * clamped / 100.0;
     }
 
     public static readonly Avalonia.StyledProperty<string> TitleProperty =
@@ -36,8 +108,14 @@ public partial class ContextOccupancyCard : UserControl
     public static readonly Avalonia.StyledProperty<string> PercentTextProperty =
         AvaloniaProperty.Register<ContextOccupancyCard, string>(nameof(PercentText), InferenceManager.Core.MetricFormat.NotAvailable);
 
-    public static readonly Avalonia.StyledProperty<string> DetailTextProperty =
-        AvaloniaProperty.Register<ContextOccupancyCard, string>(nameof(DetailText), string.Empty);
+    public static readonly Avalonia.StyledProperty<string> PercentUnavailableTextProperty =
+        AvaloniaProperty.Register<ContextOccupancyCard, string>(nameof(PercentUnavailableText), string.Empty);
+
+    public static readonly Avalonia.StyledProperty<string> OccupiedCapacityTextProperty =
+        AvaloniaProperty.Register<ContextOccupancyCard, string>(nameof(OccupiedCapacityText), string.Empty);
+
+    public static readonly Avalonia.StyledProperty<string> BasisSlotTextProperty =
+        AvaloniaProperty.Register<ContextOccupancyCard, string>(nameof(BasisSlotText), string.Empty);
 
     public static readonly Avalonia.StyledProperty<double> ValueProperty =
         AvaloniaProperty.Register<ContextOccupancyCard, double>(nameof(Value), 0);
@@ -62,26 +140,43 @@ public partial class ContextOccupancyCard : UserControl
         set => SetValue(PercentTextProperty, value);
     }
 
-    /// <summary>Supporting occupied-token count, capacity, basis and slot attribution.</summary>
-    public string DetailText
+    /// <summary>Unavailable percentage text with em dash and message.</summary>
+    public string PercentUnavailableText
     {
-        get => GetValue(DetailTextProperty);
-        set => SetValue(DetailTextProperty, value);
+        get => GetValue(PercentUnavailableTextProperty);
+        set => SetValue(PercentUnavailableTextProperty, value);
     }
 
-    /// <summary>Progress bar value (0–100). Identical in meaning to <see cref="PercentText"/>.</summary>
+    /// <summary>Occupied tokens and capacity on a separate line; the line is hidden while empty.</summary>
+    public string OccupiedCapacityText
+    {
+        get => GetValue(OccupiedCapacityTextProperty);
+        set => SetValue(OccupiedCapacityTextProperty, value);
+    }
+
+    /// <summary>Measurement basis ("Last completed request" / "No completed request") with slot attribution only when genuinely available.</summary>
+    public string BasisSlotText
+    {
+        get => GetValue(BasisSlotTextProperty);
+        set => SetValue(BasisSlotTextProperty, value);
+    }
+
+    /// <summary>Occupancy indicator value (0–100). Identical in meaning to <see cref="PercentText"/>.</summary>
     public double Value
     {
         get => GetValue(ValueProperty);
         set => SetValue(ValueProperty, value);
     }
 
-    /// <summary>False hides the progress bar and renders the percentage as unavailable.</summary>
+    /// <summary>False hides the occupancy indicator and renders the percentage as unavailable.</summary>
     public bool HasValue
     {
         get => GetValue(HasValueProperty);
         set => SetValue(HasValueProperty, value);
     }
+
+    /// <summary>True when occupancy is unavailable.</summary>
+    public bool PercentUnavailable => !HasValue;
 
     /// <summary>Occupancy warning band: 0 normal, 1 ≥ 80 %, 2 ≥ 90 %, 3 ≥ 95 %.</summary>
     public int WarningLevel
@@ -98,11 +193,10 @@ public partial class ContextOccupancyCard : UserControl
 
     private void InvalidateVisualBrush()
     {
-        // The progress bar foreground is driven by the warning band only.
-        var bar = this.FindControl<ProgressBar>("occupancyBar");
-        if (bar is not null)
+        // The indicator fill is driven by the warning band only.
+        if (_occupancyFill is not null)
         {
-            bar.Foreground = WarningLevel switch
+            _occupancyFill.Background = WarningLevel switch
             {
                 3 => CriticalBrush,
                 2 => HighBrush,
@@ -110,5 +204,15 @@ public partial class ContextOccupancyCard : UserControl
                 _ => NormalBrush,
             };
         }
+    }
+
+    private void UpdateFillWidth()
+    {
+        if (_occupancyFill is null)
+        {
+            return;
+        }
+
+        _occupancyFill.Width = CalculateFillWidth(Value, _occupancyTrack?.Bounds.Width ?? 0);
     }
 }

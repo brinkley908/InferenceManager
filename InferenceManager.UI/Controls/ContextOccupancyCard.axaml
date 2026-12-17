@@ -7,24 +7,49 @@
 			 x:Name="cardRoot">
 
 	<Border Classes="card" MinWidth="280" MinHeight="148">
-		<StackPanel Spacing="8">
+		<StackPanel Spacing="6">
 			<TextBlock Text="{Binding #cardRoot.Title}"
 					   Classes="muted"
 					   FontSize="13" />
 			<TextBlock Text="{Binding #cardRoot.PercentText}"
-					   FontSize="30"
+					   FontSize="24"
 					   FontWeight="Bold"
 					   TextTrimming="CharacterEllipsis"
 					   ToolTip.Tip="Context occupancy of the most recent completed request against the backend-reported per-slot context capacity. It is a per-slot token measurement, not physical KV-cache memory utilisation." />
-			<ProgressBar x:Name="occupancyBar"
-						 Maximum="100"
-						 Value="{Binding #cardRoot.Value}"
-						 Height="10"
-						 IsVisible="{Binding #cardRoot.HasValue}" />
-			<TextBlock Text="{Binding #cardRoot.DetailText}"
-					   Classes="muted"
+			<TextBlock Text="{Binding #cardRoot.PercentUnavailableText}"
 					   FontSize="12"
-					   TextWrapping="Wrap" />
+					   Classes="muted"
+					   IsVisible="{Binding #cardRoot.PercentUnavailable}"
+					   TextTrimming="CharacterEllipsis"
+					   TextWrapping="NoWrap" />
+			<!-- Dedicated read-only occupancy indicator: locally rendered, independent of any
+				 theme ProgressBar template. Track and fill are both 14 DIU high; the fill width
+				 is computed in code-behind from Value against the track's laid-out width. -->
+			<Border x:Name="occupancyTrack"
+					Height="14"
+					CornerRadius="3"
+					Background="#FF3B414D"
+					IsVisible="{Binding #cardRoot.HasValue}">
+				<Border x:Name="occupancyFill"
+						HorizontalAlignment="Left"
+						Width="0"
+						CornerRadius="3"
+						Background="#FF3E7C5A" />
+			</Border>
+			<StackPanel Spacing="2">
+				<!-- Hidden while no genuine occupied/capacity token counts exist, so no
+					 placeholder line or empty spacing remains in the layout. -->
+				<TextBlock x:Name="occupiedCapacityLine"
+						   Text="{Binding #cardRoot.OccupiedCapacityText}"
+						   Classes="muted"
+						   FontSize="11"
+						   IsVisible="False" />
+				<TextBlock Text="{Binding #cardRoot.BasisSlotText}"
+						   Classes="muted"
+						   FontSize="11"
+						   TextTrimming="CharacterEllipsis"
+						   TextWrapping="NoWrap" />
+			</StackPanel>
 		</StackPanel>
 	</Border>
 

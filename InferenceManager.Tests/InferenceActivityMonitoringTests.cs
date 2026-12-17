@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using InferenceManager.Core;
 using InferenceManager.Infrastructure.LlamaCpp;
 using InferenceManager.UI.ViewModels;
@@ -356,7 +357,154 @@ public sealed class ContextOccupancyPresentationTests
         Assert.Equal(MetricFormat.NotAvailable, dashboard.ContextOccupancyPercentText);
         Assert.Equal(MetricFormat.OccupancyWarningLevel.None,
             (MetricFormat.OccupancyWarningLevel)dashboard.ContextOccupancyWarningLevel);
-        Assert.Equal(MetricFormat.NotAvailable, dashboard.ContextOccupancyDetailText);
+        // No genuine token counts: the detail line is empty (the card hides it),
+        // never a standalone em dash.
+        Assert.Equal(string.Empty, dashboard.ContextOccupancyOccupiedCapacityText);
+
+        // Before the first completed request the basis reads "No completed request"
+        // with no trailing comma or em-dash slot placeholder.
+        Assert.Equal("No completed request", dashboard.ContextOccupancyBasisSlotText);
+    }
+
+    /// <summary>
+    /// Regression test: the measurement basis reflects whether a historical
+    /// occupancy measurement exists — "No completed request" before the first
+    /// completed request, "Last completed request" once one does — and the slot
+    /// identifier is appended only when genuinely available, never as an em-dash
+    /// placeholder.
+    /// </summary>
+    [Theory]
+    [InlineData(true, null, "Last completed request")]
+    [InlineData(false, null, "No completed request")]
+    [InlineData(true, 0, "Last completed request, slot 0")]
+    [InlineData(true, 2, "Last completed request, slot 2")]
+    [InlineData(false, -1, "No completed request")]
+    public void BasisSlotTextOmitsUnavailablePlaceholders(bool hasMeasurement, int? slotId, string expected)
+    {
+        Assert.Equal(expected, InferenceActivityText.OccupancyBasisSlotText(hasMeasurement, slotId));
+    }
+
+    /// <summary>
+    /// Regression test: the occupied/capacity detail line is empty exactly while
+    /// no genuine token counts exist, and preserves genuine counts otherwise.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, "")]
+    [InlineData(1024L, 98304L, "1,024 / 98,304 tokens")]
+    [InlineData(57360L, 98304L, "57,360 / 98,304 tokens")]
+    public void OccupiedCapacityDetailLineIsHiddenOnlyWithoutGenuineTokenCounts(long? occupied, long? capacity, string expected)
+    {
+        Assert.Equal(expected, InferenceActivityText.OccupancyOccupiedCapacityText(occupied, capacity));
+    }
+
+    /// <summary>
+    /// Regression test: the slot attribution is empty when the backend has not
+    /// attributed the measurement to a slot, so callers never render a
+    /// placeholder for it.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "")]
+    [InlineData(-1, "")]
+    [InlineData(0, "slot 0")]
+    [InlineData(3, "slot 3")]
+    public void SlotTextIsEmptyUnlessGenuinelyAvailable(int? slotId, string expected)
+    {
+        Assert.Equal(expected, InferenceActivityText.OccupancySlotText(slotId));
+    }
+
+    /// <summary>
+    /// Regression test (Task 2g): when the first historical occupancy measurement
+    /// arrives, both the Dashboard and Monitoring view models must raise a property
+    /// change notification for the occupancy basis label and refresh it from
+    /// "No completed request" to "Last completed request". This exercises the actual
+    /// observable-property notification chain end to end, not just the formatting
+    /// helper in isolation.
+    /// </summary>
+    [Fact]
+    public void OccupancyBasisLabelNotifiesWhenHistoricalMeasurementArrives()
+    {
+        const string InitLine = "initializing, n_slots = 4, n_ctx_slot = 98304, kv_unified = 'true'";
+        const string StopProcessingLine = "stop processing: n_tokens = 57360, truncated = 0";
+
+        using var source = new LlamaCppTelemetrySource();
+
+        static void Sync(Action action) => action();
+        var dashboard = new DashboardViewModel(new InferenceServerController(
+            new InferenceServerSettings
+            {
+                LlamaServerPath = "/opt/llama/llama-server",
+                SelectedModelPath = "/models/test-model.gguf",
+                ApiHost = "127.0.0.1",
+                ApiPort = 18084,
+            },
+            new SimulatedProcessRunner(),
+            new ManualReadinessProbe(),
+            externalScanner: NoExternalProcessScanner.Instance,
+            checkPortAvailability: false), Sync, telemetry: source);
+        var monitoring = new MonitoringViewModel(null, Sync, source, new MonitoringSettings());
+
+        // Initial state: before any completed request the basis reads
+        // "No completed request" in both views.
+        Assert.False(dashboard.HasContextOccupancy);
+        Assert.False(monitoring.HasContextOccupancy);
+        Assert.Equal("No completed request", dashboard.ContextOccupancyBasisSlotText);
+        Assert.Equal("No completed request", monitoring.ContextOccupancyBasisSlotText);
+
+        var dashboardNotifications = new List<string?>();
+        var monitoringNotifications = new List<string?>();
+        ((INotifyPropertyChanged)dashboard).PropertyChanged += (_, e) => dashboardNotifications.Add(e.PropertyName);
+        ((INotifyPropertyChanged)monitoring).PropertyChanged += (_, e) => monitoringNotifications.Add(e.PropertyName);
+
+        source.BeginInstance();
+        source.ProcessLine(ServerLogStream.StandardOutput, InitLine);
+        source.ProcessLine(ServerLogStream.StandardOutput, StopProcessingLine);
+
+        // The basis label notification fires and the label refreshes automatically.
+        Assert.Contains(nameof(DashboardViewModel.ContextOccupancyBasisSlotText), dashboardNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.ContextOccupancyBasisSlotText), monitoringNotifications);
+        Assert.Equal("Last completed request", dashboard.ContextOccupancyBasisSlotText);
+        Assert.Equal("Last completed request", monitoring.ContextOccupancyBasisSlotText);
+
+        // The dependent occupancy state is refreshed consistently in both views.
+        Assert.True(dashboard.HasContextOccupancy);
+        Assert.True(monitoring.HasContextOccupancy);
+        Assert.Contains(nameof(DashboardViewModel.HasContextOccupancy), dashboardNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.HasContextOccupancy), monitoringNotifications);
+        Assert.Equal(dashboard.ContextOccupancyPercentText, monitoring.ContextOccupancyPercentText);
+        Assert.Equal(dashboard.ContextOccupancyOccupiedCapacityText, monitoring.ContextOccupancyOccupiedCapacityText);
+    }
+
+    /// <summary>
+    /// Regression test (Task 2g): a completed request that carries no occupancy
+    /// measurement is never described as measured — the basis stays "No completed
+    /// request" until a genuine occupancy value arrives, and the genuine slot
+    /// identifier is appended only when the backend attributes it.
+    /// </summary>
+    [Fact]
+    public void BasisLabelReflectsMeasurementAvailabilityNotRequestCount()
+    {
+        const string InitLine = "initializing, n_slots = 4, n_ctx_slot = 98304, kv_unified = 'true'";
+        const string StopProcessingLine = "stop processing: n_tokens = 57360, truncated = 0";
+
+        using var source = new LlamaCppTelemetrySource();
+
+        static void Sync(Action action) => action();
+        var monitoring = new MonitoringViewModel(null, Sync, source, new MonitoringSettings());
+
+        // No measurement yet: the basis reads "No completed request" regardless of
+        // any request accounting.
+        Assert.Equal("No completed request", monitoring.ContextOccupancyBasisSlotText);
+
+        source.BeginInstance();
+        source.ProcessLine(ServerLogStream.StandardOutput, InitLine);
+        source.ProcessLine(ServerLogStream.StandardOutput, StopProcessingLine);
+
+        // A genuine historical measurement arrived: the basis refreshes and any
+        // genuine slot attribution is appended, never a placeholder.
+        var basis = monitoring.ContextOccupancyBasisSlotText;
+        Assert.StartsWith("Last completed request", basis, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("—", basis, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("No completed request", basis, System.StringComparison.Ordinal);
     }
 }
 
@@ -423,8 +571,8 @@ public sealed class DashboardMonitoringConsistencyTests
         Assert.Equal(dashboard.ServerUptimeText, monitoring.ServerUptimeText);
 
         // A completed generation request was counted exactly once in both views.
-        Assert.Contains("1 completed request", dashboard.CompletedRequestsText);
-        Assert.Equal(dashboard.CompletedRequestsText, monitoring.CompletedRequestsText);
+        Assert.Equal("1", dashboard.CompletedRequestsText);
+        Assert.Equal("1", monitoring.CompletedRequestsText);
 
         // Throughput presentation matches; the generation card retains
         // Min/Max/Avg/Last, the prompt card keeps Current and Last only.
@@ -439,7 +587,8 @@ public sealed class DashboardMonitoringConsistencyTests
 
         // Context occupancy presentation matches, including the warning band.
         Assert.Equal(dashboard.ContextOccupancyPercentText, monitoring.ContextOccupancyPercentText);
-        Assert.Equal(dashboard.ContextOccupancyDetailText, monitoring.ContextOccupancyDetailText);
+        Assert.Equal(dashboard.ContextOccupancyOccupiedCapacityText, monitoring.ContextOccupancyOccupiedCapacityText);
+        Assert.Equal(dashboard.ContextOccupancyBasisSlotText, monitoring.ContextOccupancyBasisSlotText);
         Assert.Equal(dashboard.HasContextOccupancy, monitoring.HasContextOccupancy);
         Assert.Equal(dashboard.ContextOccupancyWarningLevel, monitoring.ContextOccupancyWarningLevel);
         Assert.True(dashboard.HasContextOccupancy);
@@ -481,5 +630,144 @@ public sealed class DashboardMonitoringConsistencyTests
         Assert.Equal("Idle", dashboard.PromptCurrentText);
         source.ProcessLine(ServerLogStream.StandardOutput, PromptProcessingLine);
         Assert.NotEqual("Idle", dashboard.PromptCurrentText);
+    }
+}
+
+/// <summary>
+/// KV cache utilisation presentation: the unavailable measurement shows a large
+/// em dash as the primary metric with "Not reported by backend" as smaller
+/// secondary text; valid zero and non-zero measurements are preserved.
+/// </summary>
+public sealed class KvCacheUtilizationPresentationTests
+{
+    private static MonitoringViewModel CreateViewModel(InferenceTelemetrySnapshot snapshot)
+    {
+        static void Sync(Action action) => action();
+        using var source = new LlamaCppTelemetrySource();
+        var settings = new MonitoringSettings();
+        using var activityMonitor = new InferenceActivityMonitor(clock: () => DateTimeOffset.UtcNow);
+        var monitoring = new MonitoringViewModel(null, Sync, source, settings, activityMonitor);
+        monitoring.InferenceTelemetry = snapshot;
+        return monitoring;
+    }
+
+    [Fact]
+    public void UnavailableKvCacheShowsEmDashAndSecondaryMessage()
+    {
+        var monitoring = CreateViewModel(InferenceTelemetrySnapshot.Empty);
+
+        Assert.Equal(MetricFormat.NotAvailable, monitoring.KvCacheText);
+        Assert.Equal("Not reported by backend", monitoring.KvCacheDetail);
+    }
+
+    [Fact]
+    public void ValidZeroKvCacheMeasurementIsPreserved()
+    {
+        var monitoring = CreateViewModel(new InferenceTelemetrySnapshot
+        {
+            KvCacheUtilizationPercent = 0.0,
+        });
+
+        Assert.Equal("0 %", monitoring.KvCacheText);
+        Assert.Equal("physical memory", monitoring.KvCacheDetail);
+    }
+
+    [Fact]
+    public void NonZeroKvCacheMeasurementIsPreserved()
+    {
+        var monitoring = CreateViewModel(new InferenceTelemetrySnapshot
+        {
+            KvCacheUtilizationPercent = 45.3,
+        });
+
+        Assert.Equal("45.3 %", monitoring.KvCacheText);
+        Assert.Equal("physical memory", monitoring.KvCacheDetail);
+    }
+}
+
+/// <summary>
+/// Regression tests for the activity status indicator's presentation-only
+/// state-to-colour mapping: every inferred activity state has a defined,
+/// non-transparent accent; the semantic groups (active, idle, suspended,
+/// stopped, error) are distinguishable; a null status is treated as Unknown;
+/// and Dashboard and Monitoring share the identical accent brush.
+/// </summary>
+public sealed class ActivityStatusIndicatorPresentationTests
+{
+    [Fact]
+    public void EveryActivityStateHasADefinedAccentBrush()
+    {
+        foreach (var state in System.Enum.GetValues<InferenceActivityState>())
+        {
+            Assert.NotNull(InferenceActivityText.StateAccentBrush(state));
+            Assert.NotEqual(default(Avalonia.Media.Color), InferenceActivityText.StateAccentColor(state));
+
+            // Every defined state maps to a fully opaque accent.
+            var brush = (Avalonia.Media.SolidColorBrush)InferenceActivityText.StateAccentBrush(state);
+            Assert.Equal(255, brush.Color.A);
+        }
+    }
+
+    [Fact]
+    public void SemanticStateGroupsAreDistinguishedByAccent()
+    {
+        var active = InferenceActivityText.StateAccentColor(InferenceActivityState.Generating);
+        Assert.Equal(active, InferenceActivityText.StateAccentColor(InferenceActivityState.ProcessingPrompt));
+        Assert.Equal(active, InferenceActivityText.StateAccentColor(InferenceActivityState.PromptAndGeneration));
+        Assert.Equal(active, InferenceActivityText.StateAccentColor(InferenceActivityState.AwaitingTelemetry));
+
+        var idle = InferenceActivityText.StateAccentColor(InferenceActivityState.AwaitingRequests);
+        var suspended = InferenceActivityText.StateAccentColor(InferenceActivityState.Suspended);
+        var stopped = InferenceActivityText.StateAccentColor(InferenceActivityState.ServerStopped);
+        var failed = InferenceActivityText.StateAccentColor(InferenceActivityState.Failed);
+        var unknown = InferenceActivityText.StateAccentColor(InferenceActivityState.Unknown);
+
+        // The five semantic groups required to be distinguishable are distinct.
+        Assert.NotEqual(active, idle);
+        Assert.NotEqual(active, suspended);
+        Assert.NotEqual(active, stopped);
+        Assert.NotEqual(active, failed);
+        Assert.NotEqual(idle, suspended);
+        Assert.NotEqual(idle, stopped);
+        Assert.NotEqual(idle, failed);
+        Assert.NotEqual(suspended, stopped);
+        Assert.NotEqual(suspended, failed);
+        Assert.NotEqual(stopped, failed);
+    }
+
+    [Fact]
+    public void NullStatusUsesTheUnknownAccentAndBrushesAreCachedPerState()
+    {
+        Assert.Same(
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.Unknown),
+            InferenceActivityText.StateAccentBrush(status: null));
+
+        // Cached per state: identical states yield the identical brush instance.
+        Assert.Same(
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.Generating),
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.PromptAndGeneration));
+    }
+
+    [Fact]
+    public void DashboardAndMonitoringShareTheSameAccentBrush()
+    {
+        using var controller = new InferenceServerController(
+            new InferenceServerSettings
+            {
+                LlamaServerPath = "/opt/llama/llama-server",
+                SelectedModelPath = "/models/test-model.gguf",
+                ApiHost = "127.0.0.1",
+                ApiPort = 18083,
+            },
+            new SimulatedProcessRunner(),
+            new ManualReadinessProbe(),
+            externalScanner: NoExternalProcessScanner.Instance);
+
+        static void Sync(Action action) => action();
+        var dashboard = new DashboardViewModel(controller, Sync, telemetry: null, activityMonitor: null);
+        var monitoring = new MonitoringViewModel(null, Sync, null, new MonitoringSettings(), null);
+
+        // Empty (Unknown) status: both views render the same neutral accent instance.
+        Assert.Same(dashboard.ActivityStateAccentBrush, monitoring.ActivityStateAccentBrush);
     }
 }

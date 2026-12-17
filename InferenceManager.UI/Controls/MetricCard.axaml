@@ -7,21 +7,21 @@
 			 x:Name="cardRoot">
 
 	<Border Classes="card" MinWidth="240">
-		<StackPanel Spacing="6">
+		<StackPanel Spacing="4">
 			<TextBlock Text="{Binding #cardRoot.Title}"
 					   Classes="muted"
 					   FontSize="13" />
 			<TextBlock Text="{Binding #cardRoot.Value}"
-					   FontSize="26"
+					   FontSize="24"
 					   FontWeight="SemiBold"
 					   TextTrimming="CharacterEllipsis" />
 			<TextBlock Text="{Binding #cardRoot.Detail}"
 					   Classes="muted"
-					   FontSize="12" />
+					   FontSize="10" />
 			<ProgressBar Maximum="100"
-						 Value="{Binding #cardRoot.Progress}"
-						 Height="6"
-						 IsVisible="{Binding #cardRoot.HasProgress}" />
+					   Value="{Binding #cardRoot.Progress}"
+					   Height="5"
+					   IsVisible="{Binding #cardRoot.HasProgress}" />
 		</StackPanel>
 	</Border>
 

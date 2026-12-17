@@ -57,18 +57,21 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
         nameof(ContextOccupancyPercentText),
-        nameof(ContextOccupancyDetailText),
+        nameof(ContextOccupancyOccupiedCapacityText),
+        nameof(ContextOccupancyBasisSlotText),
         nameof(HasContextOccupancy),
         nameof(ContextOccupancyWarningLevel),
         nameof(PrefixSimilarityText),
         nameof(TruncationText),
         nameof(KvCacheText),
+        nameof(KvCacheDetail),
         nameof(InferenceTelemetryStatusText))]
     private InferenceTelemetrySnapshot _inferenceTelemetry = InferenceTelemetrySnapshot.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
         nameof(ActivityStateText),
+        nameof(ActivityStateAccentBrush),
         nameof(ActivitySlotsText),
         nameof(CompletedRequestsText),
         nameof(ActiveRequestDurationText),
@@ -164,6 +167,8 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     public bool IsTruncationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.Truncation);
 
+    public bool IsKvCacheVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.KvCacheUtilization);
+
     private void OnMonitoringMetricsChanged() => _uiPost(() =>
     {
         OnPropertyChanged(nameof(IsCpuUtilizationVisible));
@@ -174,6 +179,7 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsSlotActivityVisible));
         OnPropertyChanged(nameof(IsPrefixCacheVisible));
         OnPropertyChanged(nameof(IsTruncationVisible));
+        OnPropertyChanged(nameof(IsKvCacheVisible));
         RefreshGpuCardVisibility();
     });
 
@@ -310,17 +316,28 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     public int ContextOccupancyWarningLevel =>
         (int)MetricFormat.GetOccupancyWarningLevel(ContextOccupancyPercentValue);
 
-    /// <summary>Occupied tokens, capacity, measurement basis and slot attribution.</summary>
-    public string ContextOccupancyDetailText => InferenceActivityText.OccupancyDetailText(
-        Telemetry.LastContextTokensOccupied,
-        Telemetry.PerSlotContextCapacityTokens,
-        Telemetry.ActiveSlots,
+    /// <summary>Occupied tokens and capacity on a separate line (new layout).</summary>
+    public string ContextOccupancyOccupiedCapacityText =>
+        InferenceActivityText.OccupancyOccupiedCapacityText(
+            Telemetry.LastContextTokensOccupied,
+            Telemetry.PerSlotContextCapacityTokens);
+
+    /// <summary>Measurement basis and slot identification on another line (new layout).</summary>
+    public string ContextOccupancyBasisSlotText => InferenceActivityText.OccupancyBasisSlotText(
+        HasContextOccupancy,
         Telemetry.LastContextOccupancySlotId);
 
     // ---- Inference activity indicator (shared state machine) ----
 
     /// <summary>Current inferred inference activity.</summary>
     public string ActivityStateText => InferenceActivityText.StateText(ActivityStatus);
+
+    /// <summary>
+    /// Presentation-only accent for the static activity status indicator dot,
+    /// derived exclusively from the inferred activity state.
+    /// </summary>
+    public Avalonia.Media.IBrush ActivityStateAccentBrush =>
+        InferenceActivityText.StateAccentBrush(ActivityStatus);
 
     /// <summary>Active / configured inference slots.</summary>
     public string ActivitySlotsText => InferenceActivityText.SlotsText(ActivityStatus);
@@ -352,10 +369,22 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         null => MetricFormat.NotAvailable,
     };
 
-    /// <summary>KV cache utilisation: unavailable unless the backend reports it reliably.</summary>
+    /// <summary>
+    /// KV cache utilisation, shown as the primary metric: a large em dash when the
+    /// backend doesn't report it, never fabricated as zero. Valid zero and non-zero
+    /// measurements are preserved.
+    /// </summary>
     public string KvCacheText => Telemetry.KvCacheUtilizationPercent.HasValue
         ? MetricFormat.FormatPercent(Telemetry.KvCacheUtilizationPercent)
-        : MetricFormat.NotAvailable + " (backend does not report it)";
+        : MetricFormat.NotAvailable;
+
+    /// <summary>
+    /// Secondary line of the KV cache card: "Not reported by backend" while the
+    /// measurement is unavailable, rendered in smaller muted text by MetricCard.
+    /// </summary>
+    public string KvCacheDetail => Telemetry.KvCacheUtilizationPercent.HasValue
+        ? "physical memory"
+        : "Not reported by backend";
 
     public string InferenceTelemetryStatusText => !Telemetry.IsCollecting
         ? Telemetry.LastRequestCompletedUtc.HasValue

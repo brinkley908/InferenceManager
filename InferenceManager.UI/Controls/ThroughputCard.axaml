@@ -8,42 +8,57 @@
 
 	<!-- Fixed dimensions keep the generation and prompt processing cards
 		 visually identical on both pages. -->
+	<!-- Typography hierarchy: heading 13 (muted), primary measurement 28 Bold,
+		 secondary statistic values 14 SemiBold, secondary labels 11 (muted).
+		 The four generation statistics columns share equal-width Grid columns
+		 (*,*,*,*) with centred content so they distribute evenly across the
+		 card width; the extra top margin separates them from the primary
+		 measurement. Statistics values trim rather than clip when space is
+		 constrained. The unavailable placeholder (—) renders identically to
+		 a real value. -->
 	<Border Classes="card" MinWidth="280" MinHeight="148">
-		<StackPanel Spacing="8">
+		<StackPanel Spacing="6">
 			<TextBlock Text="{Binding #cardRoot.Title}"
 					   Classes="muted"
 					   FontSize="13" />
 			<TextBlock Text="{Binding #cardRoot.CurrentText}"
-					   FontSize="30"
+					   FontSize="28"
 					   FontWeight="Bold"
 					   TextTrimming="CharacterEllipsis"
 					   ToolTip.Tip="{Binding #cardRoot.CurrentTooltip}" />
 			<Grid ColumnDefinitions="*,*,*,*"
-				  IsVisible="{Binding #cardRoot.ShowHistoricalStats}"
-				  ToolTip.Tip="{Binding #cardRoot.StatsTooltip}">
-				<StackPanel Grid.Column="0" Spacing="2">
-					<TextBlock Classes="muted" FontSize="11" Text="Min" />
-					<TextBlock Text="{Binding #cardRoot.MinText}" FontSize="14" FontWeight="SemiBold" />
+				   Margin="0,4,0,0"
+				   IsVisible="{Binding #cardRoot.ShowHistoricalStats}"
+				   ToolTip.Tip="{Binding #cardRoot.StatsTooltip}">
+				<StackPanel Grid.Column="0" Spacing="2" HorizontalAlignment="Stretch">
+					<TextBlock Classes="muted" FontSize="11" Text="Min" HorizontalAlignment="Center" />
+					<TextBlock Text="{Binding #cardRoot.MinText}" FontSize="14" FontWeight="SemiBold"
+							   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
 				</StackPanel>
-				<StackPanel Grid.Column="1" Spacing="2">
-					<TextBlock Classes="muted" FontSize="11" Text="Max" />
-					<TextBlock Text="{Binding #cardRoot.MaxText}" FontSize="14" FontWeight="SemiBold" />
+				<StackPanel Grid.Column="1" Spacing="2" HorizontalAlignment="Stretch">
+					<TextBlock Classes="muted" FontSize="11" Text="Max" HorizontalAlignment="Center" />
+					<TextBlock Text="{Binding #cardRoot.MaxText}" FontSize="14" FontWeight="SemiBold"
+							   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
 				</StackPanel>
-				<StackPanel Grid.Column="2" Spacing="2">
-					<TextBlock Classes="muted" FontSize="11" Text="Avg" />
-					<TextBlock Text="{Binding #cardRoot.AvgText}" FontSize="14" FontWeight="SemiBold" />
+				<StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Stretch">
+					<TextBlock Classes="muted" FontSize="11" Text="Avg" HorizontalAlignment="Center" />
+					<TextBlock Text="{Binding #cardRoot.AvgText}" FontSize="14" FontWeight="SemiBold"
+							   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
 				</StackPanel>
-				<StackPanel Grid.Column="3" Spacing="2">
-					<TextBlock Classes="muted" FontSize="11" Text="Last" />
-					<TextBlock Text="{Binding #cardRoot.LastText}" FontSize="14" FontWeight="SemiBold" />
+				<StackPanel Grid.Column="3" Spacing="2" HorizontalAlignment="Stretch">
+					<TextBlock Classes="muted" FontSize="11" Text="Last" HorizontalAlignment="Center" />
+					<TextBlock Text="{Binding #cardRoot.LastText}" FontSize="14" FontWeight="SemiBold"
+							   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
 				</StackPanel>
 			</Grid>
 			<StackPanel Orientation="Horizontal"
 						Spacing="4"
+						Margin="0,4,0,0"
 						IsVisible="{Binding #cardRoot.ShowLastLine}"
 						ToolTip.Tip="{Binding #cardRoot.StatsTooltip}">
-				<TextBlock Classes="muted" FontSize="12" Text="Last" VerticalAlignment="Center" />
-				<TextBlock Text="{Binding #cardRoot.LastText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+				<TextBlock Classes="muted" FontSize="11" Text="Last" VerticalAlignment="Center" />
+				<TextBlock Text="{Binding #cardRoot.LastText}" FontSize="14" FontWeight="SemiBold"
+						   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
 			</StackPanel>
 		</StackPanel>
 	</Border>

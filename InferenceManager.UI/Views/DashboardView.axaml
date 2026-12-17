@@ -87,14 +87,14 @@
 								  Value="{Binding CpuUtilizationValue}"
 								  Progress="{Binding CpuUtilizationProgress}" />
 				<controls:InferenceActivityCard Margin="0,0,16,16"
-								  IsVisible="{Binding IsSlotActivityVisible}"
-								  Title="Inference activity"
-								  StateText="{Binding ActivityStateText}"
-								  SlotsText="{Binding ActivitySlotsText}"
-								  CompletedText="{Binding CompletedRequestsText}"
-								  DurationText="{Binding ActiveRequestDurationText}"
-								  SinceLastText="{Binding SinceLastActivityText}"
-								  UptimeText="{Binding ServerUptimeText}" />
+										  Title="Inference activity"
+										  StateText="{Binding ActivityStateText}"
+										  StateAccentBrush="{Binding ActivityStateAccentBrush}"
+										  SlotsText="{Binding ActivitySlotsText}"
+										  CompletedText="{Binding CompletedRequestsText}"
+										  DurationText="{Binding ActiveRequestDurationText}"
+										  SinceLastText="{Binding SinceLastActivityText}"
+										  UptimeText="{Binding ServerUptimeText}" />
 				<controls:ThroughputCard Margin="0,0,16,16"
 								  IsVisible="{Binding IsGenerationThroughputVisible}"
 								  Title="Generation (tok/s)"
@@ -121,7 +121,8 @@
 								  Value="{Binding ContextUtilizationProgress}"
 								  HasValue="{Binding HasContextOccupancy}"
 								  WarningLevel="{Binding ContextOccupancyWarningLevel}"
-								  DetailText="{Binding ContextOccupancyDetailText}" />
+								  OccupiedCapacityText="{Binding ContextOccupancyOccupiedCapacityText}"
+								  BasisSlotText="{Binding ContextOccupancyBasisSlotText}" />
 			</WrapPanel>
 		</StackPanel>
 	</ScrollViewer>

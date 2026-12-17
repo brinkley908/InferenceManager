@@ -25,6 +25,11 @@ public partial class InferenceActivityCard : UserControl
     public static readonly Avalonia.StyledProperty<string> StateTextProperty =
         AvaloniaProperty.Register<InferenceActivityCard, string>(nameof(StateText), InferenceManager.Core.MetricFormat.NotAvailable);
 
+    public static readonly Avalonia.StyledProperty<Avalonia.Media.IBrush?> StateAccentBrushProperty =
+        AvaloniaProperty.Register<InferenceActivityCard, Avalonia.Media.IBrush?>(
+            nameof(StateAccentBrush),
+            InferenceManager.UI.ViewModels.InferenceActivityText.StateAccentBrush(InferenceManager.Core.InferenceActivityState.Unknown));
+
     public static readonly Avalonia.StyledProperty<string> SlotsTextProperty =
         AvaloniaProperty.Register<InferenceActivityCard, string>(nameof(SlotsText), InferenceManager.Core.MetricFormat.NotAvailable);
 
@@ -52,6 +57,17 @@ public partial class InferenceActivityCard : UserControl
     {
         get => GetValue(StateTextProperty);
         set => SetValue(StateTextProperty, value);
+    }
+
+    /// <summary>
+    /// Presentation-only accent for the static status indicator dot beside the
+    /// activity state text. Derived exclusively from the inferred activity state
+    /// via <see cref="InferenceManager.UI.ViewModels.InferenceActivityText"/>.
+    /// </summary>
+    public Avalonia.Media.IBrush? StateAccentBrush
+    {
+        get => GetValue(StateAccentBrushProperty);
+        set => SetValue(StateAccentBrushProperty, value);
     }
 
     /// <summary>Active / configured inference slots.</summary>

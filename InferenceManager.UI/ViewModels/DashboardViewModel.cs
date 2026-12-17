@@ -35,7 +35,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
         nameof(ContextOccupancyPercentText),
-        nameof(ContextOccupancyDetailText),
+        nameof(ContextOccupancyOccupiedCapacityText),
+        nameof(ContextOccupancyBasisSlotText),
         nameof(HasContextOccupancy),
         nameof(ContextOccupancyWarningLevel),
         nameof(ActiveSlotsText),
@@ -58,7 +59,8 @@ public sealed partial class DashboardViewModel : ViewModelBase
         nameof(ContextUtilizationText),
         nameof(ContextUtilizationProgress),
         nameof(ContextOccupancyPercentText),
-        nameof(ContextOccupancyDetailText),
+        nameof(ContextOccupancyOccupiedCapacityText),
+        nameof(ContextOccupancyBasisSlotText),
         nameof(HasContextOccupancy),
         nameof(ContextOccupancyWarningLevel),
         nameof(ActiveSlotsText))]
@@ -67,6 +69,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(
         nameof(ActivityStateText),
+        nameof(ActivityStateAccentBrush),
         nameof(ActivitySlotsText),
         nameof(CompletedRequestsText),
         nameof(ActiveRequestDurationText),
@@ -168,7 +171,9 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     public bool IsContextUtilizationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.ContextUtilization);
 
-    public bool IsSlotActivityVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SlotActivity);
+    // Inference activity card is essential for showing lifecycle information;
+    // it is never hidden regardless of monitoring mode.
+    public bool IsSlotActivityVisible => true;
 
     private void OnMonitoringMetricsChanged() => _uiPost(() =>
     {
@@ -382,10 +387,10 @@ public sealed partial class DashboardViewModel : ViewModelBase
     private double? ContextOccupancyPercentValue =>
         InferenceTelemetry.LastContextUtilizationPercent ?? ContextUtilizationProgress;
 
-    /// <summary>Prominent occupancy percentage; the not-available placeholder when unmeasured.</summary>
+    /// <summary>Prominent occupancy percentage with one decimal place including trailing zeros; the not-available placeholder when unmeasured.</summary>
     public string ContextOccupancyPercentText =>
         ContextOccupancyPercentValue.HasValue
-            ? MetricFormat.FormatPercent(ContextOccupancyPercentValue)
+            ? MetricFormat.FormatPercentWithTrailingZeros(ContextOccupancyPercentValue)
             : MetricFormat.NotAvailable;
 
     /// <summary>False while occupancy is unavailable; hides the progress bar.</summary>
@@ -395,7 +400,20 @@ public sealed partial class DashboardViewModel : ViewModelBase
     public int ContextOccupancyWarningLevel =>
         (int)MetricFormat.GetOccupancyWarningLevel(ContextOccupancyPercentValue);
 
-    /// <summary>Occupied tokens, capacity, measurement basis and slot attribution.</summary>
+    /// <summary>Occupied tokens and capacity on a separate line (new layout).</summary>
+    public string ContextOccupancyOccupiedCapacityText =>
+        InferenceActivityText.OccupancyOccupiedCapacityText(
+            InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
+            InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity);
+
+    /// <summary>Measurement basis and slot identification on another line (new layout).</summary>
+    public string ContextOccupancyBasisSlotText => InferenceActivityText.OccupancyBasisSlotText(
+        HasContextOccupancy,
+        InferenceTelemetry.LastContextOccupancySlotId);
+
+    /// <summary>Occupied tokens, capacity, measurement basis and slot attribution (legacy). Obsolete.</summary>
+    [Obsolete("Use ContextOccupancyOccupiedCapacityText and ContextOccupancyBasisSlotText instead.")]
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public string ContextOccupancyDetailText => InferenceActivityText.OccupancyDetailText(
         InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed,
         InferenceTelemetry.PerSlotContextCapacityTokens ?? Snapshot.ContextTokensCapacity,
@@ -412,6 +430,13 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     /// <summary>Current inferred inference activity.</summary>
     public string ActivityStateText => InferenceActivityText.StateText(ActivityStatus);
+
+    /// <summary>
+    /// Presentation-only accent for the static activity status indicator dot,
+    /// derived exclusively from the inferred activity state.
+    /// </summary>
+    public Avalonia.Media.IBrush ActivityStateAccentBrush =>
+        InferenceActivityText.StateAccentBrush(ActivityStatus);
 
     /// <summary>Active / configured inference slots.</summary>
     public string ActivitySlotsText => InferenceActivityText.SlotsText(ActivityStatus);
