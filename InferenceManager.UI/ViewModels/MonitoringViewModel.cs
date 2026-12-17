@@ -351,7 +351,7 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     /// <summary>Measurement basis and slot identification on another line (new layout).</summary>
     public string ContextOccupancyBasisSlotText => InferenceActivityText.OccupancyBasisSlotText(
-        HasContextOccupancy,
+        Telemetry.LastContextTokensOccupied.HasValue,
         Telemetry.LastContextOccupancySlotId);
 
     // ---- Inference activity indicator (shared state machine) ----

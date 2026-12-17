@@ -128,6 +128,52 @@ public sealed class LlamaCppTelemetrySource : IServerTelemetrySource
     }
 
     /// <inheritdoc/>
+    public void ProcessSuspendedLine(ServerLogStream stream, string text)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        LlamaCppTelemetryObservation? observation = null;
+        try
+        {
+            observation = LlamaCppTelemetryParser.ParseSlotsConfiguration(text);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or OverflowException or FormatException)
+        {
+            // Defensive: a malformed line must never fault the pipeline.
+            return;
+        }
+
+        if (observation is null)
+        {
+            return;
+        }
+
+        InferenceTelemetrySnapshot snapshot;
+        lock (_gate)
+        {
+            if (!_collecting)
+            {
+                return;
+            }
+
+            // Only the one-time server configuration is retained while
+            // collection is suspended: the backend announces the per-slot
+            // context capacity exactly once at start-up and never repeats it,
+            // so verified capacity must never depend on the monitoring mode
+            // that was active when the server started.
+            Apply(observation);
+
+            _latest = BuildSnapshotLocked();
+            snapshot = _latest;
+        }
+
+        Raise(snapshot);
+    }
+
+    /// <inheritdoc/>
     public void BeginInstance()
     {
         if (Volatile.Read(ref _disposed) != 0)

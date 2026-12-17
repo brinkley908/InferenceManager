@@ -409,7 +409,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
 
     /// <summary>Measurement basis and slot identification on another line (new layout).</summary>
     public string ContextOccupancyBasisSlotText => InferenceActivityText.OccupancyBasisSlotText(
-        HasContextOccupancy,
+        (InferenceTelemetry.LastContextTokensOccupied ?? Snapshot.ContextTokensUsed).HasValue,
         InferenceTelemetry.LastContextOccupancySlotId);
 
     /// <summary>Occupied tokens, capacity, measurement basis and slot attribution (legacy). Obsolete.</summary>

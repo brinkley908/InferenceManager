@@ -82,10 +82,15 @@ public sealed class ServerTelemetryCoordinator : IDisposable
         }
 
         // When every telemetry-derived metric is disabled there is no consumer
-        // for parsed telemetry: skip parsing entirely. The controller still
+        // for parsed telemetry: skip full parsing entirely. The controller still
         // drains the process output streams, so the server can never block.
+        // Suspended lines are still offered to the source, which retains only
+        // the one-time server configuration (per-slot context capacity): the
+        // backend announces it exactly once at start-up and never repeats it,
+        // so verified capacity must survive any monitoring mode transition.
         if (_monitoringSettings is not null && !_monitoringSettings.IsAnyTelemetryCollecting)
         {
+            _source.ProcessSuspendedLine(line.Stream, line.Text);
             return;
         }
 

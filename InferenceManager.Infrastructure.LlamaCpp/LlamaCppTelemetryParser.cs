@@ -149,6 +149,37 @@ public static class LlamaCppTelemetryParser
     private static readonly Regex IsChildPattern = new(@"\bis_child\s*=\s*(\d+)", Options, MatchTimeout);
 
     /// <summary>
+    /// Parses only the one-time server configuration from one output line: the
+    /// configured slot count, per-slot context capacity and the KV-cache unified
+    /// flag. Unlike <see cref="Parse"/> this extracts no request-level or live
+    /// measurements, so it can run cheaply on lines received while telemetry
+    /// collection is suspended. Returns null when the line carries none of the
+    /// configuration fields; never throws.
+    /// </summary>
+    public static SlotsConfiguredObservation? ParseSlotsConfiguration(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return null;
+        }
+
+        var nSlots = SafeMatch(NSlotsPattern, line);
+        var nCtxSlot = SafeMatch(NCtxSlotPattern, line);
+        var kvUnified = SafeMatch(KvUnifiedPattern, line);
+        if (nSlots is null && nCtxSlot is null && kvUnified is null)
+        {
+            return null;
+        }
+
+        return new SlotsConfiguredObservation
+        {
+            SlotCount = nSlots is null ? null : ParseInt(nSlots.Groups[1].Value),
+            PerSlotContextTokens = nCtxSlot is null ? null : ParseLong(nCtxSlot.Groups[1].Value),
+            KvUnified = kvUnified is null ? null : ParseBool(kvUnified.Groups[1].Value),
+        };
+    }
+
+    /// <summary>
     /// Parses one output line into every observation it contains, in a stable
     /// order. Never throws; malformed or empty input yields an empty list.
     /// </summary>

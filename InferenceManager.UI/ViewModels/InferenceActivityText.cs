@@ -162,6 +162,14 @@ public static class InferenceActivityText
             return string.Empty;
         }
 
+        // The occupied count is known but the backend capacity is not: state the
+        // occupied count explicitly rather than fabricating a capacity or hiding
+        // a genuine measurement.
+        if (occupied.HasValue && !capacity.HasValue)
+        {
+            return MetricFormat.FormatTokenPair(occupied, null) + " · Capacity unavailable";
+        }
+
         return MetricFormat.FormatTokenPair(occupied, capacity);
     }
 

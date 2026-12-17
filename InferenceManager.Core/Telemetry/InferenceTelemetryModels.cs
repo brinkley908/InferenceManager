@@ -205,6 +205,16 @@ public interface IServerTelemetrySource : System.IDisposable
     void ProcessLine(ServerLogStream stream, string text);
 
     /// <summary>
+    /// Processes one raw output line while telemetry collection is suspended
+    /// (for example, Minimal monitoring mode). The default implementation drops
+    /// the line. Sources whose backend announces server configuration exactly
+    /// once at start-up override this to retain only that configuration, so
+    /// verified capacity metadata never depends on the monitoring mode that was
+    /// active when the server started.
+    /// </summary>
+    void ProcessSuspendedLine(ServerLogStream stream, string text) { }
+
+    /// <summary>
     /// Begins tracking a new managed server instance: every stale measurement,
     /// including last-request statistics, is reset.
     /// </summary>
