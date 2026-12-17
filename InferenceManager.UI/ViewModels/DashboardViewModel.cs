@@ -185,6 +185,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsPromptThroughputVisible));
         OnPropertyChanged(nameof(IsContextUtilizationVisible));
         OnPropertyChanged(nameof(IsSlotActivityVisible));
+        OnPropertyChanged(nameof(ActiveSlotsText));
     });
 
     public bool IsRunning => Snapshot.State == ServerState.Running;
@@ -420,11 +421,17 @@ public sealed partial class DashboardViewModel : ViewModelBase
         InferenceTelemetry.ActiveSlots,
         InferenceTelemetry.LastContextOccupancySlotId);
 
-    /// <summary>Slots currently processing a request out of the configured slot count.</summary>
+    /// <summary>
+    /// Slots currently processing a request out of the configured slot count.
+    /// Suppressed to the not-available placeholder while telemetry monitoring
+    /// is suspended, so stale counts are never presented as live (nor as zero).
+    /// </summary>
     public string ActiveSlotsText =>
-        MetricFormat.FormatSlotPair(
-            InferenceTelemetry.ActiveSlots ?? Snapshot.ActiveSlots,
-            InferenceTelemetry.ConfiguredSlots ?? Snapshot.TotalSlots);
+        _monitoringSettings.IsAnyTelemetryCollecting
+            ? MetricFormat.FormatSlotPair(
+                InferenceTelemetry.ActiveSlots ?? Snapshot.ActiveSlots,
+                InferenceTelemetry.ConfiguredSlots ?? Snapshot.TotalSlots)
+            : MetricFormat.NotAvailable;
 
     // ---- Inference activity indicator (shared state machine) ----
 

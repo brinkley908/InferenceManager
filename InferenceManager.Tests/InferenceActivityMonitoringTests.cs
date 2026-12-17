@@ -771,3 +771,218 @@ public sealed class ActivityStatusIndicatorPresentationTests
         Assert.Same(dashboard.ActivityStateAccentBrush, monitoring.ActivityStateAccentBrush);
     }
 }
+
+/// <summary>
+/// Regression tests (Task 6a): suspended telemetry presentation. In Minimal mode
+/// optional sampling and telemetry parsing are correctly suspended, but the last
+/// telemetry snapshot freezes, so presentation must not advertise it as live:
+/// the Inference slots section is hidden, stale active/configured slot counts
+/// are suppressed (never shown as zero), and the telemetry status no longer
+/// claims live collection. Server uptime, lifecycle counters and explicitly
+/// labelled historical measurements are preserved, and returning to Standard
+/// restores live presentation without restarting inference.
+/// </summary>
+public sealed class SuspendedTelemetryPresentationTests
+{
+    private const string InitLine = "initializing, n_slots = 4, n_ctx_slot = 98304, kv_unified = 'true'";
+    private const string PromptProcessingLine = "prompt processing, n_tokens = 3478, progress = 1.00, t = 6.41 s / 542.26 tokens per second";
+    private const string EvalTimeLineTemplate = "eval time = 3855.20 ms / 192 tokens (20.18 ms per token, 49.54 tokens per second) task {0}";
+    private const string PromptEvalLineTemplate = "prompt eval time = 6501.82 ms / 3482 tokens (1.87 ms per token, 535.54 tokens per second) task {0}";
+    private const string StopProcessingLine = "stop processing: n_tokens = 57360, truncated = 0";
+
+    // A slot-attributed live generation line: establishes a tracked slot card.
+    private const string SlotGenerationLine = "slot print_timing: id 0 | task 8 | n_gen = 150, tg = 49.56 t/s, tg_3s = 49.89 t/s";
+
+    private sealed class Fixture : IDisposable
+    {
+        public MonitoringSettings Settings { get; } = new();
+        public LlamaCppTelemetrySource Source { get; } = new();
+        public InferenceActivityMonitor ActivityMonitor { get; }
+        public InferenceServerController Controller { get; }
+        public DashboardViewModel Dashboard { get; }
+        public MonitoringViewModel Monitoring { get; }
+
+        public Fixture()
+        {
+            var serverSettings = new InferenceServerSettings
+            {
+                LlamaServerPath = "/opt/llama/llama-server",
+                SelectedModelPath = "/models/test-model.gguf",
+                ApiHost = "127.0.0.1",
+                ApiPort = 18086,
+            };
+            serverSettings.Monitoring = Settings;
+
+            ActivityMonitor = new InferenceActivityMonitor(clock: () => DateTimeOffset.UtcNow, settings: Settings);
+
+            // Mirror the application wiring: a monitoring preference change
+            // re-evaluates the suspension state of the shared activity monitor.
+            Settings.MetricsChanged += ActivityMonitor.ObserveMonitoringChanged;
+            Source.TelemetryUpdated += snapshot => ActivityMonitor.Observe(snapshot);
+            ActivityMonitor.ObserveState(ServerState.Running);
+
+            Controller = new InferenceServerController(
+                serverSettings,
+                new SimulatedProcessRunner(),
+                new ManualReadinessProbe(),
+                externalScanner: NoExternalProcessScanner.Instance,
+                checkPortAvailability: false,
+                readinessTimeout: TimeSpan.FromSeconds(5),
+                readinessPollInterval: TimeSpan.FromMilliseconds(5),
+                stopGracePeriod: TimeSpan.FromMilliseconds(50));
+
+            static void Sync(Action action) => action();
+            Dashboard = new DashboardViewModel(Controller, Sync, settings: serverSettings, telemetry: Source, activityMonitor: ActivityMonitor);
+            Monitoring = new MonitoringViewModel(null, Sync, Source, Settings, ActivityMonitor);
+        }
+
+        public void Dispose()
+        {
+            Controller.Dispose();
+            ActivityMonitor.Dispose();
+            Source.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Establishes live telemetry evidence: a completed request (lifecycle
+    /// counter and explicitly labelled historical measurement) followed by a new
+    /// in-flight request (which would otherwise freeze as "Processing").
+    /// </summary>
+    private static void FeedLiveActivity(LlamaCppTelemetrySource source)
+    {
+        source.BeginInstance();
+        source.ProcessLine(ServerLogStream.StandardOutput, InitLine);
+        source.ProcessLine(ServerLogStream.StandardOutput,
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, EvalTimeLineTemplate, 7));
+        source.ProcessLine(ServerLogStream.StandardOutput,
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, PromptEvalLineTemplate, 7));
+        source.ProcessLine(ServerLogStream.StandardOutput, StopProcessingLine);
+        source.ProcessLine(ServerLogStream.StandardOutput, PromptProcessingLine);
+        source.ProcessLine(ServerLogStream.StandardOutput, SlotGenerationLine);
+    }
+
+    [Fact]
+    public void SuspensionHidesSlotsSectionAndSuppressesStaleCounts()
+    {
+        using var fixture = new Fixture();
+        FeedLiveActivity(fixture.Source);
+
+        // Live baseline: the slots section is shown, the slot pair is presented
+        // and the status claims live collection.
+        Assert.True(fixture.Monitoring.IsSlotsSectionVisible);
+        Assert.True(fixture.Monitoring.Slots.Count > 0);
+        Assert.NotEqual(MetricFormat.NotAvailable, fixture.Monitoring.ActivitySlotsText);
+        Assert.Equal(fixture.Monitoring.ActivitySlotsText, fixture.Monitoring.ActiveSlotsText);
+        Assert.StartsWith("Collecting live telemetry", fixture.Monitoring.InferenceTelemetryStatusText);
+
+        fixture.Settings.ApplyMode(MonitoringMode.Minimal);
+
+        // The frozen slots section is hidden, but the underlying historical data
+        // is preserved — not cleared.
+        Assert.False(fixture.Monitoring.IsSlotsSectionVisible);
+        Assert.True(fixture.Monitoring.Slots.Count > 0);
+
+        // Stale active/configured slot counts are suppressed in both views —
+        // never presented as live and never presented as zero.
+        Assert.Equal(MetricFormat.NotAvailable, fixture.Monitoring.ActivitySlotsText);
+        Assert.Equal(MetricFormat.NotAvailable, fixture.Monitoring.ActiveSlotsText);
+        Assert.Equal(MetricFormat.NotAvailable, fixture.Dashboard.ActiveSlotsText);
+
+        // The status no longer claims live collection.
+        Assert.DoesNotContain("Collecting live telemetry", fixture.Monitoring.InferenceTelemetryStatusText);
+        Assert.Contains("Telemetry monitoring suspended", fixture.Monitoring.InferenceTelemetryStatusText);
+
+        // Essential evidence is preserved: server uptime, the completed-request
+        // counter and the shared suspended activity state stay consistent.
+        Assert.NotEqual(MetricFormat.NotAvailable, fixture.Monitoring.ServerUptimeText);
+        Assert.Equal("1", fixture.Monitoring.CompletedRequestsText);
+        Assert.Equal("Monitoring suspended / telemetry unavailable", fixture.Monitoring.ActivityStateText);
+        Assert.Equal(fixture.Monitoring.ActivityStateText, fixture.Dashboard.ActivityStateText);
+
+        // Explicitly labelled historical measurements remain available.
+        Assert.StartsWith("Last completed request", fixture.Monitoring.ContextOccupancyBasisSlotText, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SuspensionRaisesPropertyChangedForSuspendedPresentation()
+    {
+        using var fixture = new Fixture();
+        FeedLiveActivity(fixture.Source);
+
+        var monitoringNotifications = new List<string?>();
+        var dashboardNotifications = new List<string?>();
+        ((INotifyPropertyChanged)fixture.Monitoring).PropertyChanged += (_, e) => monitoringNotifications.Add(e.PropertyName);
+        ((INotifyPropertyChanged)fixture.Dashboard).PropertyChanged += (_, e) => dashboardNotifications.Add(e.PropertyName);
+
+        fixture.Settings.ApplyMode(MonitoringMode.Minimal);
+
+        Assert.Contains(nameof(MonitoringViewModel.IsSlotsSectionVisible), monitoringNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.InferenceTelemetryStatusText), monitoringNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.ActivitySlotsText), monitoringNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.ActiveSlotsText), monitoringNotifications);
+        Assert.Contains(nameof(DashboardViewModel.ActiveSlotsText), dashboardNotifications);
+
+        // The values behind the notifications are the suppressed ones.
+        Assert.False(fixture.Monitoring.IsSlotsSectionVisible);
+        Assert.Equal(MetricFormat.NotAvailable, fixture.Monitoring.ActivitySlotsText);
+    }
+
+    [Fact]
+    public void ReturningToStandardRestoresLivePresentationWithoutRestart()
+    {
+        using var fixture = new Fixture();
+        FeedLiveActivity(fixture.Source);
+        var lifecycleStateBefore = fixture.Controller.State;
+
+        var monitoringNotifications = new List<string?>();
+        ((INotifyPropertyChanged)fixture.Monitoring).PropertyChanged += (_, e) => monitoringNotifications.Add(e.PropertyName);
+
+        fixture.Settings.ApplyMode(MonitoringMode.Minimal);
+        Assert.False(fixture.Monitoring.IsSlotsSectionVisible);
+        Assert.Equal("Monitoring suspended / telemetry unavailable", fixture.Monitoring.ActivityStateText);
+
+        // Switching back to Standard restores the live presentation on the same
+        // objects: no inference restart, no cleared history.
+        fixture.Settings.ApplyMode(MonitoringMode.Standard);
+
+        Assert.Equal(lifecycleStateBefore, fixture.Controller.State);
+        Assert.True(fixture.Monitoring.IsSlotsSectionVisible);
+        Assert.NotEqual(MetricFormat.NotAvailable, fixture.Monitoring.ActivitySlotsText);
+        Assert.NotEqual(MetricFormat.NotAvailable, fixture.Dashboard.ActiveSlotsText);
+        Assert.StartsWith("Collecting live telemetry", fixture.Monitoring.InferenceTelemetryStatusText);
+        Assert.DoesNotContain("suspended", fixture.Monitoring.ActivityStateText, System.StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("1", fixture.Monitoring.CompletedRequestsText);
+
+        // The resumption is signalled through the property notification chain.
+        Assert.Contains(nameof(MonitoringViewModel.IsSlotsSectionVisible), monitoringNotifications);
+        Assert.Contains(nameof(MonitoringViewModel.InferenceTelemetryStatusText), monitoringNotifications);
+    }
+
+    [Fact]
+    public void HiddenSlotActivityMetricHidesSlotsSection()
+    {
+        using var fixture = new Fixture();
+        FeedLiveActivity(fixture.Source);
+
+        Assert.True(fixture.Monitoring.IsSlotsSectionVisible);
+
+        var monitoringNotifications = new List<string?>();
+        ((INotifyPropertyChanged)fixture.Monitoring).PropertyChanged += (_, e) => monitoringNotifications.Add(e.PropertyName);
+
+        // Hiding the SlotActivity metric (hidden = still collected, never
+        // displayed) must also hide the whole slots section: heading and cards
+        // share IsSlotsSectionVisible, so frozen cards are never presented.
+        fixture.Settings.SetState(MonitoringMetric.SlotActivity, MonitoringMetricState.Hidden);
+
+        Assert.False(fixture.Monitoring.IsSlotsSectionVisible);
+        // The historical data is preserved, not cleared.
+        Assert.True(fixture.Monitoring.Slots.Count > 0);
+        Assert.Contains(nameof(MonitoringViewModel.IsSlotsSectionVisible), monitoringNotifications);
+
+        // Restoring the display preference brings the section back.
+        fixture.Settings.SetState(MonitoringMetric.SlotActivity, MonitoringMetricState.Displayed);
+
+        Assert.True(fixture.Monitoring.IsSlotsSectionVisible);
+    }
+}

@@ -163,6 +163,22 @@ public sealed partial class MonitoringViewModel : ViewModelBase
 
     public bool IsSlotActivityVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.SlotActivity);
 
+    /// <summary>
+    /// True while optional telemetry monitoring is suspended (Minimal mode or
+    /// every telemetry metric disabled). The last telemetry snapshot then
+    /// freezes, so derived live presentation must not claim live collection.
+    /// </summary>
+    public bool IsTelemetrySuspended => !_monitoringSettings.IsAnyTelemetryCollecting;
+
+    /// <summary>
+    /// True when the Inference slots section may be shown: at least one slot
+    /// card exists, the SlotActivity metric is displayed and telemetry
+    /// monitoring is not suspended. Frozen historical slot cards are hidden
+    /// while suspended so past activity is never presented as live; the
+    /// underlying data is retained, not cleared.
+    /// </summary>
+    public bool IsSlotsSectionVisible => Slots.Count > 0 && IsSlotActivityVisible && _monitoringSettings.IsAnyTelemetryCollecting;
+
     public bool IsPrefixCacheVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.PrefixCache);
 
     public bool IsTruncationVisible => _monitoringSettings.IsDisplayed(MonitoringMetric.Truncation);
@@ -180,6 +196,11 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsPrefixCacheVisible));
         OnPropertyChanged(nameof(IsTruncationVisible));
         OnPropertyChanged(nameof(IsKvCacheVisible));
+        OnPropertyChanged(nameof(IsTelemetrySuspended));
+        OnPropertyChanged(nameof(IsSlotsSectionVisible));
+        OnPropertyChanged(nameof(InferenceTelemetryStatusText));
+        OnPropertyChanged(nameof(ActivitySlotsText));
+        OnPropertyChanged(nameof(ActiveSlotsText));
         RefreshGpuCardVisibility();
     });
 
@@ -284,8 +305,14 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanResetStatistics))]
     private void ResetStatistics() => _telemetry?.ResetStatistics();
 
-    /// <summary>Active versus configured inference slots for the current server instance.</summary>
-    public string ActiveSlotsText => MetricFormat.FormatSlotPair(Telemetry.ActiveSlots, Telemetry.ConfiguredSlots);
+    /// <summary>
+    /// Active versus configured inference slots for the current server instance.
+    /// Suppressed to the not-available placeholder while telemetry monitoring is
+    /// suspended, so stale counts are never presented as live (nor as zero).
+    /// </summary>
+    public string ActiveSlotsText => _monitoringSettings.IsAnyTelemetryCollecting
+        ? MetricFormat.FormatSlotPair(Telemetry.ActiveSlots, Telemetry.ConfiguredSlots)
+        : MetricFormat.NotAvailable;
 
     /// <summary>Context occupancy against per-slot capacity after the most recent completed request.</summary>
     public string ContextUtilizationText => Telemetry.LastContextTokensOccupied.HasValue || Telemetry.PerSlotContextCapacityTokens.HasValue
@@ -339,8 +366,14 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     public Avalonia.Media.IBrush ActivityStateAccentBrush =>
         InferenceActivityText.StateAccentBrush(ActivityStatus);
 
-    /// <summary>Active / configured inference slots.</summary>
-    public string ActivitySlotsText => InferenceActivityText.SlotsText(ActivityStatus);
+    /// <summary>
+    /// Active / configured inference slots for the activity card. Suppressed to
+    /// the not-available placeholder while telemetry monitoring is suspended,
+    /// so stale counts are never presented as live (nor as zero).
+    /// </summary>
+    public string ActivitySlotsText => _monitoringSettings.IsAnyTelemetryCollecting
+        ? InferenceActivityText.SlotsText(ActivityStatus)
+        : MetricFormat.NotAvailable;
 
     /// <summary>Completed inference request count for the current window.</summary>
     public string CompletedRequestsText => InferenceActivityText.CompletedRequestsText(ActivityStatus);
@@ -386,13 +419,17 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         ? "physical memory"
         : "Not reported by backend";
 
-    public string InferenceTelemetryStatusText => !Telemetry.IsCollecting
+    public string InferenceTelemetryStatusText => IsTelemetrySuspended
         ? Telemetry.LastRequestCompletedUtc.HasValue
-            ? "Server stopped — showing the last completed request's statistics only."
-            : "No live inference measurements yet."
-        : Telemetry.ActiveSlots is > 0
-            ? "Collecting live telemetry — request in flight."
-            : "Collecting live telemetry — server idle.";
+            ? "Telemetry monitoring suspended — showing the last completed request's statistics only."
+            : "Telemetry monitoring suspended — no live telemetry is being collected."
+        : !Telemetry.IsCollecting
+            ? Telemetry.LastRequestCompletedUtc.HasValue
+                ? "Server stopped — showing the last completed request's statistics only."
+                : "No live inference measurements yet."
+            : Telemetry.ActiveSlots is > 0
+                ? "Collecting live telemetry — request in flight."
+                : "Collecting live telemetry — server idle.";
 
     private InferenceTelemetrySnapshot Telemetry => InferenceTelemetry;
 
@@ -419,6 +456,7 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     {
         InferenceTelemetry = snapshot ?? InferenceTelemetrySnapshot.Empty;
         RebuildSlotCards(InferenceTelemetry.Slots);
+        OnPropertyChanged(nameof(IsSlotsSectionVisible));
     }
 
     private void RebuildSlotCards(System.Collections.Generic.IReadOnlyList<SlotInferenceTelemetry> slots)
