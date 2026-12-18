@@ -1,8 +1,58 @@
 <UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-			 xmlns:controls="using:InferenceManager.UI.Controls"
-			 x:Class="InferenceManager.UI.Views.ProfilesView">
+			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 x:Class="InferenceManager.UI.Views.ProfilesView"
+			 x:DataType="vm:ProfilesViewModel">
 
-	<controls:PlaceholderPanel />
+	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
+				  VerticalScrollBarVisibility="Auto">
+		<StackPanel Margin="24" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+			<TextBlock Classes="sectionTitle" Text="Profiles" />
+			<TextBlock Classes="muted" TextWrapping="Wrap"
+					   Text="Named configuration snapshots of the shared settings. Selecting a profile does not change anything; applying it explicitly updates the live configuration. Applying never starts, stops or restarts inference — inference related changes take effect on the next manual start or restart. API keys are never stored in profiles and applying a profile preserves the currently configured API key." />
+
+			<!-- Saved profiles -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Saved profiles" FontWeight="SemiBold" />
+					<TextBlock Classes="muted" IsVisible="{Binding HasNoProfiles}"
+							   Text="No saved profiles yet. Create one below from the current configuration." />
+					<ListBox ItemsSource="{Binding Profiles}"
+							 SelectedItem="{Binding SelectedProfile}"
+							 MinHeight="200">
+						<ListBox.ItemTemplate>
+							<DataTemplate>
+								<StackPanel Spacing="2">
+									<TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+									<TextBlock Classes="muted" Text="{Binding CreatedUtc}" />
+									<TextBlock Classes="muted" IsVisible="{Binding IsProtectedBaseline}"
+											   Text="Protected verified baseline — restore point for the proven configuration." />
+								</StackPanel>
+							</DataTemplate>
+						</ListBox.ItemTemplate>
+					</ListBox>
+					<StackPanel Orientation="Horizontal" Spacing="12">
+						<Button Classes="accent" Content="Apply selected profile" Command="{Binding ApplySelectedProfileCommand}"
+								ToolTip.Tip="Explicitly applies the selected profile to the current configuration. Inference related changes take effect on the next manual start or restart." />
+						<Button Content="Save current settings as protected baseline" Command="{Binding CreateProtectedBaselineCommand}"
+								ToolTip.Tip="Saves the current configuration as the protected verified-baseline profile. Available only while no baseline exists." />
+					</StackPanel>
+				</StackPanel>
+			</Border>
+
+			<!-- Create profile -->
+			<Border Classes="card">
+				<StackPanel Spacing="8">
+					<TextBlock Text="Create profile from current settings" FontWeight="SemiBold" />
+					<TextBlock Classes="muted" TextWrapping="Wrap"
+							   Text="Captures every supported configuration field as an independent snapshot. API keys and other credentials are never included." />
+					<TextBox Text="{Binding NewProfileName}" PlaceholderText="Profile name" MaxWidth="400" HorizontalAlignment="Left" />
+					<Button Classes="accent" Content="Create profile" Command="{Binding CreateProfileCommand}" HorizontalAlignment="Left" />
+				</StackPanel>
+			</Border>
+
+			<TextBlock Classes="muted" Text="{Binding StatusText}" TextWrapping="Wrap" />
+		</StackPanel>
+	</ScrollViewer>
 
 </UserControl>
