@@ -61,19 +61,27 @@ public sealed record InferenceActivityStatus
     /// Completed inference request count for the current server instance and
     /// statistics window. Counts accepted generation completion timings exactly
     /// once per request; repeated completion messages are suppressed by the
-    /// telemetry source's task attribution. The counter is re-baselined — never
-    /// decremented — when the statistics window resets or a new server instance
-    /// begins.
+    /// telemetry source's task attribution. A new server instance begins the
+    /// count at zero; a statistics window reset preserves the count (it is never
+    /// decremented by a reset).
     /// </summary>
     public long CompletedRequests { get; init; }
 
     /// <summary>
     /// Elapsed duration of the current contiguous period of inference activity,
-    /// measured from its first observed moment; null when no request is in flight.
+    /// measured from its first observed moment; null when no request is in flight
+    /// or while telemetry monitoring is suspended (the accuracy of an in-flight
+    /// request cannot be established without telemetry evidence).
     /// </summary>
     public TimeSpan? ActiveRequestDuration { get; init; }
 
-    /// <summary>Time since the last observed inference activity; null until the first activity.</summary>
+    /// <summary>
+    /// Time since the last observed inference activity; null until the first
+    /// activity of the current server instance, after a new instance begins and
+    /// while telemetry monitoring is suspended (no activity is being observed,
+    /// so the value would not be a live measurement). The last-activity moment
+    /// never carries over from a previous server instance.
+    /// </summary>
     public TimeSpan? SinceLastActivity { get; init; }
 
     /// <summary>Uptime of the current managed server instance; null when not running.</summary>
@@ -147,9 +155,11 @@ public sealed class InferenceActivityMonitor : IDisposable
 
     /// <summary>
     /// Observes one telemetry snapshot. Completion counting follows the telemetry
-    /// source's accepted generation completions: increases are counted, and a
-    /// decrease (statistics reset or a new server instance) re-baselines the
-    /// counter without decrementing it.
+    /// source's accepted generation completions: increases are counted and a
+    /// decrease (a statistics window reset) re-baselines the source's counter
+    /// without decrementing the monitor's completed count. A new server instance
+    /// resets the completed count to zero via the lifecycle channel
+    /// (<see cref="ObserveState(ServerState)"/>), not via a snapshot decrease.
     /// </summary>
     public void Observe(InferenceTelemetrySnapshot? snapshot)
     {
@@ -205,7 +215,19 @@ public sealed class InferenceActivityMonitor : IDisposable
                 return;
             }
 
+            var previousState = _serverState;
             _serverState = state;
+
+            // A new managed server instance is beginning. The controller reports
+            // Starting before Running for every launch — manual Start, Restart
+            // and post-failure recovery alike — so Starting is the authoritative
+            // "new instance" signal; a Running transition from any other state
+            // is handled defensively the same way. Request tracking is scoped to
+            // a single instance and must never carry over from the previous one.
+            if (IsNewInstanceBegin(state, previousState))
+            {
+                ResetInstanceScopedTrackingLocked();
+            }
 
             // Uptime belongs to the current managed process instance: it begins
             // with Running and ends with Stopped, Failed or a new Starting phase.
@@ -298,21 +320,54 @@ public sealed class InferenceActivityMonitor : IDisposable
         elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
 
     /// <summary>
+    /// True when the observed lifecycle transition marks the beginning of a new
+    /// managed server instance: every launch passes through Starting, and a
+    /// Running transition from any other state is treated defensively as a new
+    /// instance as well.
+    /// </summary>
+    private static bool IsNewInstanceBegin(ServerState state, ServerState previousState) =>
+        state == ServerState.Starting
+        || (state == ServerState.Running && previousState is not (ServerState.Starting or ServerState.Running));
+
+    /// <summary>
+    /// Clears all request tracking scoped to a single server instance: the
+    /// completed-request count and its baseline, the last-activity moment, the
+    /// in-flight request start and the previous instance's telemetry evidence.
+    /// Lifecycle evidence outside the request scope (lifecycle counters shown
+    /// while stopped) is untouched. Must be called under the gate.
+    /// </summary>
+    private void ResetInstanceScopedTrackingLocked()
+    {
+        _completedRequests = 0;
+        _completedPhasesBaseline = 0;
+        _activeRequestStartedUtc = null;
+        _lastActivityUtc = null;
+        _snapshot = null;
+    }
+
+    /// <summary>
     /// Recomputes the status from the current evidence and returns true when it
     /// changed. Must be called under the gate.
     /// </summary>
     private bool RecomputeLocked(DateTimeOffset now)
     {
+        // While telemetry monitoring is suspended no inference activity is being
+        // observed: an in-flight request may have completed unnoticed, so the
+        // elapsed-time measurements derived from activity evidence must not be
+        // presented as live values. Lifecycle evidence (server uptime) remains
+        // independent of the monitoring mode.
+        var suspended = IsTelemetrySuspended();
+
         var status = new InferenceActivityStatus
         {
             State = ComputeStateLocked(),
             ActiveSlots = _snapshot is { IsCollecting: true } ? _snapshot.ActiveSlots : null,
             ConfiguredSlots = _snapshot?.ConfiguredSlots,
             CompletedRequests = _completedRequests,
-            ActiveRequestDuration = _activeRequestStartedUtc.HasValue && HasActiveRequest(_snapshot)
+            ActiveRequestDuration = !suspended && _activeRequestStartedUtc.HasValue && HasActiveRequest(_snapshot)
                 ? ClampElapsed(now - _activeRequestStartedUtc.Value)
                 : null,
-            SinceLastActivity = _lastActivityUtc.HasValue
+            SinceLastActivity = !suspended && _lastActivityUtc.HasValue
                 ? ClampElapsed(now - _lastActivityUtc.Value)
                 : null,
             ServerUptime = _serverStartedUtc.HasValue

@@ -201,6 +201,7 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         OnPropertyChanged(nameof(InferenceTelemetryStatusText));
         OnPropertyChanged(nameof(ActivitySlotsText));
         OnPropertyChanged(nameof(ActiveSlotsText));
+        OnPropertyChanged(nameof(StatisticsWindowText));
         RefreshGpuCardVisibility();
     });
 
@@ -290,10 +291,16 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     /// <summary>Prompt processing throughput of the most recent completed request.</summary>
     public string PromptLastText => ThroughputText.Statistic(Telemetry.PromptProcessingStatistics.LastRequestTokensPerSecond);
 
-    /// <summary>Elapsed duration of the current statistics collection window.</summary>
-    public string StatisticsWindowText => Telemetry.StatisticsResetUtc.HasValue
-        ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - Telemetry.StatisticsResetUtc.Value)
-        : MetricFormat.NotAvailable;
+    /// <summary>
+    /// Elapsed duration of the current statistics collection window. Suppressed to
+    /// the not-available placeholder while telemetry monitoring is suspended, so
+    /// the duration never implies active collection when none is happening.
+    /// </summary>
+    public string StatisticsWindowText => !_monitoringSettings.IsAnyTelemetryCollecting
+        ? MetricFormat.NotAvailable
+        : Telemetry.StatisticsResetUtc.HasValue
+            ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - Telemetry.StatisticsResetUtc.Value)
+            : MetricFormat.NotAvailable;
 
     /// <summary>Statistics reset is available whenever a telemetry source is attached.</summary>
     public bool CanResetStatistics => _telemetry is not null;

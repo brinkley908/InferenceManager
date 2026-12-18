@@ -186,6 +186,7 @@ public sealed partial class DashboardViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsContextUtilizationVisible));
         OnPropertyChanged(nameof(IsSlotActivityVisible));
         OnPropertyChanged(nameof(ActiveSlotsText));
+        OnPropertyChanged(nameof(StatisticsWindowText));
     });
 
     public bool IsRunning => Snapshot.State == ServerState.Running;
@@ -360,10 +361,16 @@ public sealed partial class DashboardViewModel : ViewModelBase
     /// <summary>Prompt processing throughput of the most recent completed request.</summary>
     public string PromptLastText => ThroughputText.Statistic(InferenceTelemetry.PromptProcessingStatistics.LastRequestTokensPerSecond);
 
-    /// <summary>Elapsed duration of the current statistics collection window.</summary>
-    public string StatisticsWindowText => InferenceTelemetry.StatisticsResetUtc.HasValue
-        ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - InferenceTelemetry.StatisticsResetUtc.Value)
-        : MetricFormat.NotAvailable;
+    /// <summary>
+    /// Elapsed duration of the current statistics collection window. Suppressed to
+    /// the not-available placeholder while telemetry monitoring is suspended, so
+    /// the duration never implies active collection when none is happening.
+    /// </summary>
+    public string StatisticsWindowText => !_monitoringSettings.IsAnyTelemetryCollecting
+        ? MetricFormat.NotAvailable
+        : InferenceTelemetry.StatisticsResetUtc.HasValue
+            ? "Statistics collected for " + MetricFormat.FormatDuration(DateTimeOffset.UtcNow - InferenceTelemetry.StatisticsResetUtc.Value)
+            : MetricFormat.NotAvailable;
 
     /// <summary>Statistics reset is available whenever a telemetry source is attached.</summary>
     public bool CanResetStatistics => _telemetry is not null;
