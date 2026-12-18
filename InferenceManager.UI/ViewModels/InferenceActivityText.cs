@@ -68,25 +68,92 @@ public static class InferenceActivityText
         _ => UnknownAccent,
     };
 
+    /// <summary>
+    /// Collection state of the telemetry status indicator on the Monitoring page,
+    /// derived from the same evidence as the telemetry status text. Every member
+    /// maps to a defined accent colour; there is deliberately no failure member:
+    /// no reliable telemetry-collection failure state exists in the current
+    /// telemetry model, so no colour is claimed for it.
+    /// </summary>
+    public enum TelemetryCollectionStatus
+    {
+        /// <summary>Telemetry is unavailable or the server is stopped.</summary>
+        Unavailable,
+
+        /// <summary>Telemetry collection is active and the server is idle.</summary>
+        CollectingIdle,
+
+        /// <summary>Telemetry collection is active and inference is in flight.</summary>
+        CollectingActive,
+
+        /// <summary>Telemetry collection is suspended (for example Minimal mode).</summary>
+        Suspended,
+    }
+
+    /// <summary>
+    /// Presentation-only accent colour for the telemetry collection status
+    /// indicator, derived exclusively from the collection status. Every
+    /// <see cref="TelemetryCollectionStatus"/> member maps to a defined colour.
+    /// </summary>
+    public static Avalonia.Media.Color TelemetryCollectionAccentColor(TelemetryCollectionStatus status) => status switch
+    {
+        TelemetryCollectionStatus.Unavailable => StoppedAccent,
+        TelemetryCollectionStatus.CollectingIdle => IdleAccent,
+        TelemetryCollectionStatus.CollectingActive => StartingAccent,
+        TelemetryCollectionStatus.Suspended => SuspendedAccent,
+        _ => StoppedAccent,
+    };
+
+    /// <summary>
+    /// Presentation-only accent brush for the telemetry collection status
+    /// indicator. Identical statuses yield the identical brush instance, so
+    /// presentation comparisons can use reference equality.
+    /// </summary>
+    public static Avalonia.Media.IBrush TelemetryCollectionAccentBrush(TelemetryCollectionStatus status)
+    {
+        var index = (int)status;
+        return index >= 0 && index < TelemetryCollectionAccentBrushes.Length
+            ? TelemetryCollectionAccentBrushes[index]
+            : TelemetryCollectionAccentBrushes[(int)TelemetryCollectionStatus.Unavailable];
+    }
+
     private static readonly Avalonia.Media.IBrush[] StateAccentBrushes = CreateAccentBrushes();
+
+    // One cached brush instance per telemetry collection status. The instances
+    // are the same objects as the corresponding activity indicator accents, so
+    // the two indicators read consistently and share the existing palette.
+    private static readonly Avalonia.Media.IBrush[] TelemetryCollectionAccentBrushes = CreateTelemetryCollectionAccentBrushes();
+
+    private static Avalonia.Media.IBrush[] CreateTelemetryCollectionAccentBrushes() => new Avalonia.Media.IBrush[]
+    {
+        StateAccentBrushes[(int)InferenceActivityState.ServerStopped],      // Unavailable — grey
+        StateAccentBrushes[(int)InferenceActivityState.AwaitingRequests],    // CollectingIdle — teal
+        StateAccentBrushes[(int)InferenceActivityState.ServerStarting],      // CollectingActive — blue
+        StateAccentBrushes[(int)InferenceActivityState.Suspended],           // Suspended — amber
+    };
 
     private static Avalonia.Media.IBrush[] CreateAccentBrushes()
     {
         // One brush instance per accent colour: states sharing an accent share
         // the same instance, so presentation comparisons can use reference equality.
-        var active = new Avalonia.Media.SolidColorBrush(ActiveAccent);
+        // Each brush is frozen to an immutable instance: Avalonia binds mutable
+        // objects (such as SolidColorBrush) to the thread that creates them, so a
+        // mutable brush read from another thread would throw. Immutable brushes
+        // are safe to read from any thread while keeping identical colours and
+        // reference identity.
+        var active = new Avalonia.Media.SolidColorBrush(ActiveAccent).ToImmutable();
         return new Avalonia.Media.IBrush[]
         {
-            new Avalonia.Media.SolidColorBrush(UnknownAccent),    // Unknown
-            new Avalonia.Media.SolidColorBrush(StoppedAccent),     // ServerStopped
-            new Avalonia.Media.SolidColorBrush(StartingAccent),    // ServerStarting
-            new Avalonia.Media.SolidColorBrush(IdleAccent),         // AwaitingRequests
-            active,                                                // ProcessingPrompt
-            active,                                                // Generating
-            active,                                                // PromptAndGeneration
-            active,                                                // AwaitingTelemetry
-            new Avalonia.Media.SolidColorBrush(SuspendedAccent),     // Suspended
-            new Avalonia.Media.SolidColorBrush(FailedAccent),       // Failed
+            new Avalonia.Media.SolidColorBrush(UnknownAccent).ToImmutable(),    // Unknown
+            new Avalonia.Media.SolidColorBrush(StoppedAccent).ToImmutable(),     // ServerStopped
+            new Avalonia.Media.SolidColorBrush(StartingAccent).ToImmutable(),    // ServerStarting
+            new Avalonia.Media.SolidColorBrush(IdleAccent).ToImmutable(),        // AwaitingRequests
+            active,                                                             // ProcessingPrompt
+            active,                                                             // Generating
+            active,                                                             // PromptAndGeneration
+            active,                                                             // AwaitingTelemetry
+            new Avalonia.Media.SolidColorBrush(SuspendedAccent).ToImmutable(),     // Suspended
+            new Avalonia.Media.SolidColorBrush(FailedAccent).ToImmutable(),       // Failed
         };
     }
 

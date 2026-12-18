@@ -702,9 +702,33 @@ public sealed class ActivityStatusIndicatorPresentationTests
             Assert.NotNull(InferenceActivityText.StateAccentBrush(state));
             Assert.NotEqual(default(Avalonia.Media.Color), InferenceActivityText.StateAccentColor(state));
 
-            // Every defined state maps to a fully opaque accent.
-            var brush = (Avalonia.Media.SolidColorBrush)InferenceActivityText.StateAccentBrush(state);
+            // Every defined state maps to a fully opaque accent. The cached brush
+            // is an immutable (thread-safe) instance; read its colour through the
+            // brush interface rather than the thread-bound mutable class.
+            var brush = (Avalonia.Media.ISolidColorBrush)InferenceActivityText.StateAccentBrush(state);
             Assert.Equal(255, brush.Color.A);
+        }
+    }
+
+    [Fact]
+    public void CachedAccentBrushesAreImmutableSoTheyAreSafeAcrossThreads()
+    {
+        // Avalonia binds mutable AvaloniaObjects (such as SolidColorBrush) to the
+        // thread that creates them: reading one from a different thread throws
+        // "The calling thread cannot access this object because a different
+        // thread owns it". xUnit parallelises test classes across threads, so the
+        // shared accent brush cache must hold immutable instances, which are
+        // safe to read from any thread while keeping reference identity.
+        foreach (var state in System.Enum.GetValues<InferenceActivityState>())
+        {
+            Assert.IsAssignableFrom<Avalonia.Media.IImmutableBrush>(
+                InferenceActivityText.StateAccentBrush(state));
+        }
+
+        foreach (var status in System.Enum.GetValues<InferenceActivityText.TelemetryCollectionStatus>())
+        {
+            Assert.IsAssignableFrom<Avalonia.Media.IImmutableBrush>(
+                InferenceActivityText.TelemetryCollectionAccentBrush(status));
         }
     }
 
@@ -769,6 +793,156 @@ public sealed class ActivityStatusIndicatorPresentationTests
 
         // Empty (Unknown) status: both views render the same neutral accent instance.
         Assert.Same(dashboard.ActivityStateAccentBrush, monitoring.ActivityStateAccentBrush);
+    }
+}
+
+/// <summary>
+/// Regression tests for the colour-coded telemetry collection status indicator on
+/// the Monitoring page. The marker follows only verified states: teal while
+/// telemetry is collected and the server is idle, blue while telemetry is
+/// collected and inference is in flight, amber while collection is suspended
+/// (including Minimal mode) and grey when telemetry is unavailable or the server
+/// has stopped. There is deliberately no red/failure marker: no reliable
+/// telemetry-collection failure state exists in the current telemetry model.
+/// The status text always names the state, so meaning never depends on colour.
+/// </summary>
+public sealed class TelemetryCollectionStatusIndicatorTests
+{
+    /// <summary>Minimal source so view-model state can be controlled precisely.</summary>
+    private sealed class ControllableTelemetrySource : IServerTelemetrySource
+    {
+        public event Action<InferenceTelemetrySnapshot>? TelemetryUpdated;
+        public InferenceTelemetrySnapshot Latest { get; private set; } = InferenceTelemetrySnapshot.Empty;
+
+        public void Publish(InferenceTelemetrySnapshot snapshot)
+        {
+            Latest = snapshot;
+            TelemetryUpdated?.Invoke(snapshot);
+        }
+
+        public void ProcessLine(ServerLogStream stream, string text) { }
+        public void BeginInstance() { }
+        public void ResetStatistics() { }
+        public void EndInstance() { }
+        public void Dispose() { }
+    }
+
+    private static MonitoringViewModel CreateViewModel(ControllableTelemetrySource source, MonitoringSettings settings) =>
+        new(null, static action => action(), source, settings, activityMonitor: null);
+
+    private static Avalonia.Media.Color ColorOf(InferenceActivityText.TelemetryCollectionStatus status) =>
+        InferenceActivityText.TelemetryCollectionAccentColor(status);
+
+    [Fact]
+    public void EveryTelemetryCollectionStatusHasADefinedOpaqueAccent()
+    {
+        foreach (var status in System.Enum.GetValues<InferenceActivityText.TelemetryCollectionStatus>())
+        {
+            // Every defined status maps to a fully opaque accent.
+            Assert.Equal(255, InferenceActivityText.TelemetryCollectionAccentColor(status).A);
+            Assert.NotNull(InferenceActivityText.TelemetryCollectionAccentBrush(status));
+        }
+
+        // The four verified states are semantically distinguishable.
+        var unavailable = ColorOf(InferenceActivityText.TelemetryCollectionStatus.Unavailable);
+        var idle = ColorOf(InferenceActivityText.TelemetryCollectionStatus.CollectingIdle);
+        var active = ColorOf(InferenceActivityText.TelemetryCollectionStatus.CollectingActive);
+        var suspended = ColorOf(InferenceActivityText.TelemetryCollectionStatus.Suspended);
+
+        Assert.NotEqual(unavailable, idle);
+        Assert.NotEqual(unavailable, active);
+        Assert.NotEqual(unavailable, suspended);
+        Assert.NotEqual(idle, active);
+        Assert.NotEqual(idle, suspended);
+        Assert.NotEqual(active, suspended);
+    }
+
+    [Fact]
+    public void TelemetryCollectionAccentsReuseTheExistingActivityPalette()
+    {
+        // Grey for unavailable matches the stopped-server activity accent; teal
+        // for an idle server matches the awaiting-requests accent; blue for
+        // in-flight collection matches the starting accent; amber for suspension
+        // matches the suspended activity accent.
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.Unavailable),
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.ServerStopped));
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingIdle),
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.AwaitingRequests));
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingActive),
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.ServerStarting));
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.Suspended),
+            InferenceActivityText.StateAccentBrush(InferenceActivityState.Suspended));
+    }
+
+    [Fact]
+    public void MarkerFollowsVerifiedCollectionStatesAndRaisesNotifications()
+    {
+        var source = new ControllableTelemetrySource();
+        var settings = new MonitoringSettings();
+        var monitoring = CreateViewModel(source, settings);
+
+        var notifications = new List<string?>();
+        ((INotifyPropertyChanged)monitoring).PropertyChanged += (_, e) => notifications.Add(e.PropertyName);
+
+        // Before collection begins: telemetry unavailable — grey.
+        Assert.StartsWith("No live inference measurements", monitoring.InferenceTelemetryStatusText);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.Unavailable),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // Collecting with no active slots: server idle — teal.
+        source.Publish(new InferenceTelemetrySnapshot { IsCollecting = true, ActiveSlots = 0 });
+        Assert.Equal("Collecting live telemetry — server idle.", monitoring.InferenceTelemetryStatusText);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingIdle),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // Collecting with an in-flight request: inference active — blue.
+        source.Publish(new InferenceTelemetrySnapshot { IsCollecting = true, ActiveSlots = 2 });
+        Assert.Equal("Collecting live telemetry — request in flight.", monitoring.InferenceTelemetryStatusText);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingActive),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // Suspension (Minimal mode): amber, whatever the frozen snapshot claims.
+        settings.ApplyMode(MonitoringMode.Minimal);
+        Assert.Contains("Telemetry monitoring suspended", monitoring.InferenceTelemetryStatusText);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.Suspended),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // Returning to Standard restores the live-colour mapping without restart.
+        settings.ApplyMode(MonitoringMode.Standard);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingActive),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // The marker updates automatically through the notification chain.
+        Assert.Contains(nameof(MonitoringViewModel.InferenceTelemetryStatusAccentBrush), notifications);
+        Assert.Contains(nameof(MonitoringViewModel.InferenceTelemetryStatusText), notifications);
+    }
+
+    [Fact]
+    public void MarkerIsGreyWhenCollectionStopsAfterTheServerStops()
+    {
+        var source = new ControllableTelemetrySource();
+        var monitoring = CreateViewModel(source, new MonitoringSettings());
+
+        source.Publish(new InferenceTelemetrySnapshot { IsCollecting = true, ActiveSlots = 1 });
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.CollectingActive),
+            monitoring.InferenceTelemetryStatusAccentBrush);
+
+        // The managed server instance ends: collection stops — grey.
+        source.Publish(new InferenceTelemetrySnapshot { IsCollecting = false, ActiveSlots = null });
+        Assert.StartsWith("No live inference measurements", monitoring.InferenceTelemetryStatusText);
+        Assert.Same(
+            InferenceActivityText.TelemetryCollectionAccentBrush(InferenceActivityText.TelemetryCollectionStatus.Unavailable),
+            monitoring.InferenceTelemetryStatusAccentBrush);
     }
 }
 

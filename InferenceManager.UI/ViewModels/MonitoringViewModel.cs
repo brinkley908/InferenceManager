@@ -65,7 +65,8 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         nameof(TruncationText),
         nameof(KvCacheText),
         nameof(KvCacheDetail),
-        nameof(InferenceTelemetryStatusText))]
+        nameof(InferenceTelemetryStatusText),
+        nameof(InferenceTelemetryStatusAccentBrush))]
     private InferenceTelemetrySnapshot _inferenceTelemetry = InferenceTelemetrySnapshot.Empty;
 
     [ObservableProperty]
@@ -199,6 +200,7 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsTelemetrySuspended));
         OnPropertyChanged(nameof(IsSlotsSectionVisible));
         OnPropertyChanged(nameof(InferenceTelemetryStatusText));
+        OnPropertyChanged(nameof(InferenceTelemetryStatusAccentBrush));
         OnPropertyChanged(nameof(ActivitySlotsText));
         OnPropertyChanged(nameof(ActiveSlotsText));
         OnPropertyChanged(nameof(StatisticsWindowText));
@@ -437,6 +439,29 @@ public sealed partial class MonitoringViewModel : ViewModelBase
             : Telemetry.ActiveSlots is > 0
                 ? "Collecting live telemetry — request in flight."
                 : "Collecting live telemetry — server idle.";
+
+    /// <summary>
+    /// The telemetry collection state behind <see cref="InferenceTelemetryStatusText"/>:
+    /// the same conditions select the same indicator colour as the text, so the
+    /// colour-coded dot never disagrees with the status it accompanies.
+    /// </summary>
+    private InferenceActivityText.TelemetryCollectionStatus TelemetryCollectionState =>
+        IsTelemetrySuspended
+            ? InferenceActivityText.TelemetryCollectionStatus.Suspended
+            : !Telemetry.IsCollecting
+                ? InferenceActivityText.TelemetryCollectionStatus.Unavailable
+                : Telemetry.ActiveSlots is > 0
+                    ? InferenceActivityText.TelemetryCollectionStatus.CollectingActive
+                    : InferenceActivityText.TelemetryCollectionStatus.CollectingIdle;
+
+    /// <summary>
+    /// Presentation-only accent brush for the telemetry collection status
+    /// indicator dot beside <see cref="InferenceTelemetryStatusText"/>, using the
+    /// same palette as the inference activity indicator. The status text always
+    /// names the state, so meaning never depends on colour alone.
+    /// </summary>
+    public Avalonia.Media.IBrush InferenceTelemetryStatusAccentBrush =>
+        InferenceActivityText.TelemetryCollectionAccentBrush(TelemetryCollectionState);
 
     private InferenceTelemetrySnapshot Telemetry => InferenceTelemetry;
 
