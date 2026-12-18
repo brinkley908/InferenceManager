@@ -5,7 +5,60 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <!-- Unique build identifier for published builds. Supply explicitly from the
+         publish workflow, e.g. -p:BuildId=20261218163500Z (UTC publish time).
+         Left empty for ordinary development builds so nothing is invented; the
+         application footer then shows an explicit "development build" fallback. -->
+    <BuildId></BuildId>
   </PropertyGroup>
+
+  <Target Name="ResolveBuildIdentification" BeforeTargets="BeforeCompile">
+    <!-- Best-effort Git identification. Missing Git metadata or a missing git
+         executable leaves the properties empty; no values are invented. -->
+    <Exec Command="git rev-parse --short HEAD"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          ContinueOnError="WarnAndContinue"
+          IgnoreExitCode="true"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_BuildGitSha" />
+    </Exec>
+    <Exec Command="git status --porcelain"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          ContinueOnError="WarnAndContinue"
+          IgnoreExitCode="true"
+          ConsoleToMSBuild="true"
+          StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_BuildGitStatus" />
+    </Exec>
+    <PropertyGroup>
+      <_BuildGitSha>$([System.String]::Copy('$(_BuildGitSha)').Trim())</_BuildGitSha>
+      <_BuildGitStatusTrimmed>$([System.String]::Copy('$(_BuildGitStatus)').Trim())</_BuildGitStatusTrimmed>
+      <_BuildGitDirty Condition="'$(_BuildGitStatusTrimmed)' != ''">true</_BuildGitDirty>
+      <_BuildGitDirty Condition="'$(_BuildGitDirty)' == ''">false</_BuildGitDirty>
+    </PropertyGroup>
+
+    <!-- Generate the identification attributes as a compiled source fragment.
+         WriteOnlyWhenDifferent rewrites the file only when the embedded values
+         change, which bumps its timestamp and forces recompilation even when
+         the project file itself is untouched (e.g. -p:BuildId supplied only on
+         the command line during incremental builds). -->
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <ItemGroup>
+      <_BuildIdentificationLine Include="// &lt;auto-generated/&gt; Build identification embedded at compile time." />
+      <_BuildIdentificationLine Include="[assembly: System.Reflection.AssemblyMetadata(&quot;BuildId&quot;, &quot;$(BuildId)&quot;)]" Condition="'$(BuildId)' != ''" />
+      <_BuildIdentificationLine Include="[assembly: System.Reflection.AssemblyMetadata(&quot;SourceCommit&quot;, &quot;$(_BuildGitSha)&quot;)]" Condition="'$(_BuildGitSha)' != ''" />
+      <_BuildIdentificationLine Include="[assembly: System.Reflection.AssemblyMetadata(&quot;SourceDirty&quot;, &quot;$(_BuildGitDirty)&quot;)]" Condition="'$(_BuildGitDirty)' == 'true'" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)BuildIdentification.g.cs"
+                      Lines="@(_BuildIdentificationLine)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)BuildIdentification.g.cs" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <Folder Include="Models\" />

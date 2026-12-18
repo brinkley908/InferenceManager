@@ -19,6 +19,18 @@ public partial class MainViewModel : ViewModelBase
     /// </summary>
     public ApplicationShutdownCoordinator Shutdown { get; }
 
+    /// <summary>
+    /// Build identification shown at the bottom of the navigation sidebar on
+    /// every page as one line per piece of identification: the semantic
+    /// application version, the complete build identifier (with the explicit
+    /// development-build fallback) and the short Git SHA with its
+    /// modified/dirty indicator where applicable.
+    /// </summary>
+    public string VersionText { get; } = BuildInfo.VersionText;
+    public string BuildText { get; } = BuildInfo.BuildText;
+    public string CommitText { get; } = BuildInfo.CommitText ?? string.Empty;
+    public bool HasCommitText { get; } = BuildInfo.CommitText is not null;
+
     public MainViewModel()
         : this(new AppServices())
     {

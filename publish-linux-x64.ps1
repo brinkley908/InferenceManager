@@ -23,8 +23,18 @@
 	Directory receiving the published output. Defaults to
 	<project root>\publish\linux-x64.
 
+.PARAMETER BuildId
+	Unique build identifier embedded into the published binary (typically a
+	UTC publish timestamp such as 20261218163500Z). Passed explicitly to
+	dotnet publish via -p:BuildId so it is always recompiled into the
+	assembly even with incremental builds. When omitted, the application
+	falls back to an explicit "development build" footer; no value is
+	invented.
+
 .EXAMPLE
 	.\publish-linux-x64.ps1
+.EXAMPLE
+	.\publish-linux-x64.ps1 -BuildId ([DateTime]::UtcNow.ToString('yyyyMMddHHmmss') + 'Z')
 #>
 [CmdletBinding()]
 param(
@@ -33,7 +43,9 @@ param(
 
 	[string]$Runtime = 'linux-x64',
 
-	[string]$OutputPath = ''
+	[string]$OutputPath = '',
+
+	[string]$BuildId = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,13 +63,23 @@ $project = Join-Path $projectRoot 'InferenceManager.UI\InferenceManager.UI.cspro
 Write-Host "Publishing Inference Manager -> $Runtime (self-contained, $Configuration)" -ForegroundColor Cyan
 Write-Host "Project: $project"
 Write-Host "Output:  $OutputPath"
+if (-not [string]::IsNullOrWhiteSpace($BuildId)) {
+	Write-Host "BuildId: $BuildId"
+}
 Write-Host ''
 
-dotnet publish $project `
-	--configuration $Configuration `
-	--runtime $Runtime `
-	--self-contained true `
-	--output $OutputPath
+$publishArguments = @(
+	$project,
+	'--configuration', $Configuration,
+	'--runtime', $Runtime,
+	'--self-contained', 'true',
+	'--output', $OutputPath
+)
+if (-not [string]::IsNullOrWhiteSpace($BuildId)) {
+	$publishArguments += "--property:BuildId=$BuildId"
+}
+
+dotnet publish @publishArguments
 
 if ($LASTEXITCODE -ne 0) {
 	throw "dotnet publish failed with exit code $LASTEXITCODE."

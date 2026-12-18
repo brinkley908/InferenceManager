@@ -16,21 +16,41 @@
 
     <Grid ColumnDefinitions="230,*">
 
-        <!-- Navigation rail -->
-        <ListBox Grid.Column="0"
-                 ItemsSource="{Binding Sections}"
-                 SelectedItem="{Binding SelectedSection, Mode=TwoWay}"
-                 Margin="8,16,0,16"
-                 FontSize="14">
-            <ListBox.ItemTemplate>
-                <DataTemplate x:DataType="vm:NavigationItemViewModel">
-                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="8,10">
-                        <TextBlock Text="{Binding Glyph}" FontSize="16" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+        <!-- Navigation rail with permanent build identification footer -->
+        <Grid Grid.Column="0" RowDefinitions="*,Auto">
+            <ListBox Grid.Row="0"
+                     ItemsSource="{Binding Sections}"
+                     SelectedItem="{Binding SelectedSection, Mode=TwoWay}"
+                     Margin="8,16,0,0"
+                     FontSize="14">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:NavigationItemViewModel">
+                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="8,10">
+                            <TextBlock Text="{Binding Glyph}" FontSize="16" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <!-- One footer line per identification value: each line is short
+                 enough to fit the 230px navigation rail without clipping, so no
+                 text trimming or ellipsis is applied. The commit line appears
+                 only when Git metadata was available at compile time. -->
+            <StackPanel Grid.Row="1"
+                        Margin="12,4,8,12"
+                        Spacing="2">
+                <TextBlock Text="{Binding VersionText}"
+                           Classes="muted"
+                           FontSize="11" />
+                <TextBlock Text="{Binding BuildText}"
+                           Classes="muted"
+                           FontSize="11" />
+                <TextBlock Text="{Binding CommitText}"
+                           Classes="muted"
+                           FontSize="11"
+                           IsVisible="{Binding HasCommitText}" />
+            </StackPanel>
+        </Grid>
 
         <!-- Current section content -->
         <ContentControl Grid.Column="1"
