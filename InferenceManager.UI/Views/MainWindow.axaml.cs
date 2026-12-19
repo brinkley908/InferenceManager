@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using InferenceManager.UI.ViewModels;
 
@@ -6,10 +7,127 @@ namespace InferenceManager.UI.Views;
 
 public partial class MainWindow : Window
 {
+    private ProfilesViewModel? _profileManagement;
+
+    /// <summary>The configuration view model whose profile handlers are currently wired.</summary>
+    private ConfigurationViewModel? _wiredConfiguration;
+
     public MainWindow()
     {
         InitializeComponent();
         Closing += OnWindowClosing;
+
+        // The application assigns DataContext after the constructor returns (the
+        // object initializer in App), so calling WireProfileHandlers here would
+        // always find an empty context. Instead observe the DataContext property
+        // changes on this control: handlers are wired as soon as the view model
+        // becomes available and detached cleanly if the context is ever
+        // replaced, so no handler is ever subscribed twice.
+        this.PropertyChanged += OnAvaloniaPropertyChanged;
+    }
+
+    private void OnAvaloniaPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == DataContextProperty)
+        {
+            OnDataContextChanged(e.NewValue);
+        }
+    }
+
+    /// <summary>
+    /// Detaches any handlers wired for a previous DataContext before wiring the
+    /// current one, keeping profile management reachable exactly once.
+    /// </summary>
+    private void OnDataContextChanged(object? newDataContext)
+    {
+        if (_wiredConfiguration is { } previous)
+        {
+            previous.ManageProfilesRequested -= OnManageProfilesRequested;
+        }
+
+        _wiredConfiguration = null;
+        _profileManagement = null;
+        WireProfileHandlers();
+    }
+
+    /// <summary>
+    /// Wires every profile-management interaction on the integrated
+    /// Configuration toolbar to a modal dialog owned by this window: deletion
+    /// and overwrite always require explicit confirmation, and renaming and
+    /// "Save as…" each use their own dedicated name prompt (renaming is
+    /// prepopulated with the existing name), so creation and renaming never
+    /// share a name field.
+    /// </summary>
+    private void WireProfileHandlers()
+    {
+        if (DataContext is not MainViewModel viewModel)
+        {
+            return;
+        }
+
+        if (viewModel.Sections.FirstOrDefault(section => section.Title == "Configuration")?.ViewModel
+                is not ConfigurationViewModel configuration)
+        {
+            return;
+        }
+
+        var profiles = configuration.ProfileManagement;
+        _profileManagement = profiles;
+        _wiredConfiguration = configuration;
+
+        profiles.DeletionConfirmationHandler = async (title, message) =>
+        {
+            var dialog = new ConfirmationDialog(title, message, confirmLabel: "Delete", cancelLabel: "Keep profile");
+            await dialog.ShowDialog(this);
+            return dialog.Confirmed;
+        };
+
+        profiles.OverwriteConfirmationHandler = async (title, message) =>
+        {
+            var dialog = new ConfirmationDialog(title, message, confirmLabel: "Overwrite", cancelLabel: "Keep profile");
+            await dialog.ShowDialog(this);
+            return dialog.Confirmed;
+        };
+
+        profiles.RenameNamePrompt = async currentName =>
+        {
+            var dialog = new NamePromptDialog($"Rename profile '{currentName}' to:", currentName, confirmLabel: "Rename");
+            await dialog.ShowDialog(this);
+            return dialog.Result;
+        };
+
+        profiles.NewProfileNamePrompt = async () =>
+        {
+            var dialog = new NamePromptDialog("Enter a name for the new profile:", string.Empty, confirmLabel: "Save");
+            await dialog.ShowDialog(this);
+            return dialog.Result;
+        };
+
+        configuration.ManageProfilesRequested += OnManageProfilesRequested;
+    }
+
+    /// <summary>
+    /// Opens the compact Manage Profiles dialog, reusing the existing
+    /// <see cref="ProfilesView"/> and the same shared profile view model as the
+    /// Configuration toolbar, so both always display one list.
+    /// </summary>
+    private async void OnManageProfilesRequested()
+    {
+        if (_profileManagement is null)
+        {
+            return;
+        }
+
+        var dialog = new Window
+        {
+            Title = "Manage profiles",
+            Width = 560,
+            Height = 640,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new ProfilesView { DataContext = _profileManagement },
+        };
+
+        await dialog.ShowDialog(this);
     }
 
     /// <summary>

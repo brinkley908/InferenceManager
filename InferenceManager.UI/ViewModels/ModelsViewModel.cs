@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using InferenceManager.Core;
@@ -38,6 +39,10 @@ public sealed partial class ModelsViewModel : ViewModelBase
         }
         else if (e.PropertyName is nameof(InferenceServerSettings.SelectedModelPath))
         {
+            // A profile application or another page changed the configured model:
+            // restore the exact saved path in the list when it is among the
+            // discovered files, but never substitute a different model.
+            RestoreSelectionFromSettings();
             UpdateSelectionStatus();
         }
     }
@@ -88,7 +93,32 @@ public sealed partial class ModelsViewModel : ViewModelBase
             DiscoveredModels.Add(model);
         }
 
-        SelectionStatusText = BuildDiscoveryStatus(result);
+        // Re-select the exactly matching configured model so discovery never
+        // silently discards the saved selection.
+        RestoreSelectionFromSettings();
+
+        // Report the configured selection alongside the discovery result: an
+        // unavailable configured path stays visible as a persistent warning
+        // while the path itself is retained unchanged.
+        var selectionLine = string.IsNullOrWhiteSpace(_services.Settings.SelectedModelPath)
+            ? string.Empty
+            : Environment.NewLine + BuildSelectionStatusText();
+        SelectionStatusText = BuildDiscoveryStatus(result) + selectionLine;
+    }
+
+    /// <summary>
+    /// Selects the discovered model whose path is exactly the configured
+    /// <see cref="InferenceServerSettings.SelectedModelPath"/>. The configured
+    /// path is never replaced by a similar or substitute model: when no exact
+    /// match exists the list selection is cleared while the configured path
+    /// itself is retained and reported as unavailable.
+    /// </summary>
+    private void RestoreSelectionFromSettings()
+    {
+        var configured = _services.Settings.SelectedModelPath;
+        SelectedModel = string.IsNullOrWhiteSpace(configured)
+            ? null
+            : DiscoveredModels.FirstOrDefault(model => string.Equals(model.FilePath, configured, StringComparison.Ordinal));
     }
 
     private static string BuildDiscoveryStatus(ModelDiscoveryResult result)
@@ -119,8 +149,24 @@ public sealed partial class ModelsViewModel : ViewModelBase
         UpdateSelectionStatus();
     }
 
-    private void UpdateSelectionStatus() =>
-        SelectionStatusText = string.IsNullOrWhiteSpace(_services.Settings.SelectedModelPath)
-            ? "No model selected."
-            : "Selected model: " + _services.Settings.SelectedModelPath;
+    private void UpdateSelectionStatus() => SelectionStatusText = BuildSelectionStatusText();
+
+    /// <summary>
+    /// Builds the selection status line. When the configured model file cannot
+    /// be found the path is reported as unavailable — the configured path is
+    /// retained unchanged and no substitute model is ever offered.
+    /// </summary>
+    private string BuildSelectionStatusText()
+    {
+        var configured = _services.Settings.SelectedModelPath?.Trim();
+        if (string.IsNullOrEmpty(configured))
+        {
+            return "No model selected.";
+        }
+
+        return File.Exists(configured)
+            ? "Selected model: " + configured
+            : "Selected model: " + configured + Environment.NewLine
+                + "Warning: the configured model file is unavailable; the path is retained unchanged and no other model is substituted.";
+    }
 }

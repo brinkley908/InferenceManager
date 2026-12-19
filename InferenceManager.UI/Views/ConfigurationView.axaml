@@ -1,203 +1,263 @@
 <UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 xmlns:core="using:InferenceManager.Core"
 			 x:Class="InferenceManager.UI.Views.ConfigurationView"
 			 x:DataType="vm:ConfigurationViewModel">
 
-	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
-				  VerticalScrollBarVisibility="Auto">
-		<StackPanel Margin="24" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
+	<!-- Fixed layout: the profile toolbar and Expand All / Collapse All live
+		 outside the scrolling area, and validation feedback plus Save settings
+		 stay reachable regardless of which sections are expanded. -->
+	<Grid RowDefinitions="Auto,*,Auto">
+
+		<!-- Header: title and the integrated profile management toolbar -->
+		<StackPanel Grid.Row="0" Margin="24,24,24,0" Spacing="8">
 			<TextBlock Classes="sectionTitle" Text="Configuration" />
 			<TextBlock Classes="muted" TextWrapping="Wrap"
 					   Text="Standalone llama.cpp server settings. The generated launch command below previews how the server would be started; the API key is always redacted." />
 
-			<!-- Paths -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Paths" FontWeight="SemiBold" />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="llama-server executable" Margin="0,4,16,4" />
-						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding LlamaServerPath}" PlaceholderText="Path to the existing llama-server executable" Margin="0,4" />
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Backend library directories" Margin="0,4,16,4" />
-						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BackendLibraryDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Model search directories" Margin="0,4,16,4" />
-						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ModelSearchDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
-					</Grid>
-				</StackPanel>
-			</Border>
+			<WrapPanel Orientation="Horizontal">
+				<!-- Profile selector: selecting never applies; only Apply does. -->
+				<ComboBox MinWidth="220" VerticalAlignment="Center" Margin="0,0,8,8"
+						  ItemsSource="{Binding ProfileManagement.Profiles}"
+						  SelectedItem="{Binding ProfileManagement.SelectedProfile, Mode=TwoWay}"
+						  ToolTip.Tip="Selects a saved configuration profile. Selecting never changes the working configuration; use Apply to restore it.">
+					<ComboBox.ItemTemplate>
+						<DataTemplate x:DataType="core:ConfigurationProfile">
+							<StackPanel Orientation="Horizontal" Spacing="6">
+								<TextBlock Text="{Binding Name}" />
+								<TextBlock Classes="muted" IsVisible="{Binding IsProtectedBaseline}" Text="(protected baseline)" />
+							</StackPanel>
+						</DataTemplate>
+					</ComboBox.ItemTemplate>
+				</ComboBox>
+				<Button Content="Apply profile" Margin="0,0,8,8" Command="{Binding ProfileManagement.ApplySelectedProfileCommand}"
+						ToolTip.Tip="Explicitly applies the selected profile to the working configuration. Inference changes take effect only after a manual start or restart; inference is never started, stopped or restarted automatically." />
+				<Button Content="Save profile" Command="{Binding ProfileManagement.UpdateSelectedProfileCommand}"
+						ToolTip.Tip="Overwrites the selected profile with the current working configuration after confirmation. Credentials are never stored in profiles." />
+				<Button Content="Save as…" Command="{Binding ProfileManagement.SaveAsProfileCommand}"
+						ToolTip.Tip="Saves the current working configuration as a new profile. The new snapshot is selected but never applied automatically." />
+				<Button Content="Manage profiles…" Command="{Binding ManageProfilesCommand}"
+						ToolTip.Tip="Opens the full profile management dialog: rename, duplicate, delete, baseline and creation." />
+				<Button Content="Expand all" Command="{Binding ExpandAllSectionsCommand}" Margin="24,0,0,0" />
+				<Button Content="Collapse all" Command="{Binding CollapseAllSectionsCommand}" />
+			</WrapPanel>
+		</StackPanel>
 
-			<!-- Network -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Network" FontWeight="SemiBold" />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API listening address" Margin="0,4,16,4" />
-						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ApiHost}" PlaceholderText="e.g. 127.0.0.1" Margin="0,4" />
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API port" Margin="0,4,16,4" />
-						<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ApiPort}" Minimum="1" Maximum="65535" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
-					</Grid>
-				</StackPanel>
-			</Border>
+		<!-- Scrollable section bodies: six collapsible sections. Expansion state
+			 lives on the view model, so it survives page navigation. -->
+		<ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+					  VerticalScrollBarVisibility="Auto">
+			<StackPanel Margin="24,16,24,16" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
 
-			<!-- Inference settings -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Inference settings" FontWeight="SemiBold" />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Context length (tokens)" Margin="0,4,16,4" />
-						<NumericUpDown Grid.Row="0" Grid.Column="1" Value="{Binding ContextSize}" Minimum="0" Increment="1024" Margin="0,4" HorizontalAlignment="Stretch" />
+				<!-- Paths -->
+				<Expander IsExpanded="{Binding PathsSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Paths" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="llama-server executable" Margin="0,4,16,4" />
+							<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding LlamaServerPath}" PlaceholderText="Path to the existing llama-server executable" Margin="0,4" />
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Backend library directories" Margin="0,4,16,4" />
+							<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding BackendLibraryDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
+							<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Model search directories" Margin="0,4,16,4" />
+							<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ModelSearchDirectories}" AcceptsReturn="True" Height="72" TextWrapping="Wrap" PlaceholderText="One directory per line" Margin="0,4" />
+						</Grid>
+					</StackPanel>
+				</Expander>
 
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Parallel inference slots" Margin="0,4,16,4" />
-						<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ParallelSlots}" Minimum="0" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
+				<!-- Network -->
+				<Expander IsExpanded="{Binding NetworkSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Network" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API listening address" Margin="0,4,16,4" />
+							<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ApiHost}" PlaceholderText="e.g. 127.0.0.1" Margin="0,4" />
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API port" Margin="0,4,16,4" />
+							<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ApiPort}" Minimum="1" Maximum="65535" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
+						</Grid>
+					</StackPanel>
+				</Expander>
 
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="GPU selection" Margin="0,4,16,4" />
-						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding GpuDevices}" PlaceholderText="Comma-separated, e.g. CUDA0,CUDA1" Margin="0,4" />
+				<!-- Inference settings -->
+				<Expander IsExpanded="{Binding InferenceSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Inference settings" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Context length (tokens)" Margin="0,4,16,4" />
+							<NumericUpDown Grid.Row="0" Grid.Column="1" Value="{Binding ContextSize}" Minimum="0" Increment="1024" Margin="0,4" HorizontalAlignment="Stretch" />
 
-						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Split mode" Margin="0,4,16,4" />
-						<TextBox Grid.Row="3" Grid.Column="1" Text="{Binding SplitMode}" PlaceholderText="e.g. layer (empty = backend default)" Margin="0,4" />
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Parallel inference slots" Margin="0,4,16,4" />
+							<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding ParallelSlots}" Minimum="0" Increment="1" Margin="0,4" HorizontalAlignment="Stretch" />
 
-						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Automatic GPU fitting" Margin="0,4,16,4" />
-						<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding AutoFit}" Margin="0,4" VerticalAlignment="Center" />
+							<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="GPU selection" Margin="0,4,16,4" />
+							<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding GpuDevices}" PlaceholderText="Comma-separated, e.g. CUDA0,CUDA1" Margin="0,4" />
 
-						<TextBlock Grid.Row="5" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Flash attention" Margin="0,4,16,4" />
-						<CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding FlashAttention}" Margin="0,4" VerticalAlignment="Center" />
+							<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Split mode" Margin="0,4,16,4" />
+							<TextBox Grid.Row="3" Grid.Column="1" Text="{Binding SplitMode}" PlaceholderText="e.g. layer (empty = backend default)" Margin="0,4" />
 
-						<TextBlock Grid.Row="6" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Unified KV cache" Margin="0,4,16,4" />
-						<StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,4">
-							<CheckBox IsChecked="{Binding KvUnified}" VerticalAlignment="Center" />
-							<TextBlock Classes="muted" VerticalAlignment="Center" Text="Per-slot context limit" Margin="16,0,4,0" />
-							<NumericUpDown Value="{Binding KvUnifiedPerSlotContext}" Minimum="0" Increment="1024" Width="180" />
-						</StackPanel>
-					</Grid>
+							<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Automatic GPU fitting" Margin="0,4,16,4" />
+							<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding AutoFit}" Margin="0,4" VerticalAlignment="Center" />
 
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="K cache quantisation" Margin="0,4,16,4" />
-						<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding KCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="V cache quantisation" Margin="0,4,16,4" />
-						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding VCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API key" Margin="0,4,16,4" />
-						<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ApiKey, Mode=TwoWay}" RevealPassword="False" PasswordChar="●" PlaceholderText="Redacted from all previews and logs" Margin="0,4" />
-					</Grid>
-				</StackPanel>
-			</Border>
+							<TextBlock Grid.Row="5" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Flash attention" Margin="0,4,16,4" />
+							<CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding FlashAttention}" Margin="0,4" VerticalAlignment="Center" />
 
-			<!-- Vision support -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Vision" FontWeight="SemiBold" />
-					<TextBlock Classes="muted" TextWrapping="Wrap"
-							   Text="Vision capability is evaluated from the selected model's metadata and the configured backend. Changing vision settings never starts, stops or restarts inference; changes affecting model loading take effect only after a manual start or restart." />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Enable vision" Margin="0,4,16,4" />
-						<!-- A Grid cell constrains the status text width so it wraps
-							 inside the card; a horizontal StackPanel would not. -->
-						<Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="Auto,*" Margin="0,4">
-							<CheckBox Grid.Column="0" IsChecked="{Binding EnableVision}" IsEnabled="{Binding IsVisionToggleEnabled}" VerticalAlignment="Center"
-									  ToolTip.Tip="Enables multimodal vision for the next manual start or restart. The backend must support vision and a compatible multimodal projector must be selected. Enabling vision adds additional memory requirements for the projector and its image encoding; exact requirements depend on the model and backend.">
-							</CheckBox>
-							<TextBlock Grid.Column="1" Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0"
-									   Text="{Binding VisionStatusText}" TextWrapping="Wrap" />
+							<TextBlock Grid.Row="6" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Unified KV cache" Margin="0,4,16,4" />
+							<StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,4">
+								<CheckBox IsChecked="{Binding KvUnified}" VerticalAlignment="Center" />
+								<TextBlock Classes="muted" VerticalAlignment="Center" Text="Per-slot context limit" Margin="16,0,4,0" />
+								<NumericUpDown Value="{Binding KvUnifiedPerSlotContext}" Minimum="0" Increment="1024" Width="180" />
+							</StackPanel>
 						</Grid>
 
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Multimodal projector" Margin="0,4,16,4"
-								   IsVisible="{Binding AreProjectorSettingsVisible}" />
-						<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProjectorPathText, Mode=TwoWay}" Margin="0,4"
-								 IsVisible="{Binding AreProjectorSettingsVisible}"
-								 PlaceholderText="Path to a compatible multimodal projector (.gguf)"
-								 ToolTip.Tip="The multimodal projector required for vision-capable models. Compatibility with the selected model is validated from GGUF metadata where possible; projector files are referenced in place and are never moved, renamed or modified." />
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="K cache quantisation" Margin="0,4,16,4" />
+							<TextBox Grid.Row="0" Grid.Column="1" Text="{Binding KCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="V cache quantisation" Margin="0,4,16,4" />
+							<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding VCacheQuantization}" PlaceholderText="e.g. f16 or q8_0 (empty = backend default)" Margin="0,4" />
+							<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="API key" Margin="0,4,16,4" />
+							<TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ApiKey, Mode=TwoWay}" RevealPassword="False" PasswordChar="●" PlaceholderText="Redacted from all previews and logs" Margin="0,4" />
+						</Grid>
+					</StackPanel>
+				</Expander>
 
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Projector compatibility" Margin="0,4,16,4"
-								   IsVisible="{Binding AreProjectorSettingsVisible}" />
-						<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ProjectorCompatibilityText}" TextWrapping="Wrap" Margin="0,4"
-								   IsVisible="{Binding AreProjectorSettingsVisible}"
-								   ToolTip.Tip="Compatibility is established from model and projector identity metadata where available; otherwise only file-name evidence is used. Where compatibility cannot be established it is reported as unverified rather than assumed." />
+				<!-- Vision support -->
+				<Expander IsExpanded="{Binding VisionSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Vision" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<TextBlock Classes="muted" TextWrapping="Wrap"
+								   Text="Vision capability is evaluated from the selected model's metadata and the configured backend. Changing vision settings never starts, stops or restarts inference; changes affecting model loading take effect only after a manual start or restart." />
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Enable vision" Margin="0,4,16,4" />
+							<!-- A Grid cell constrains the status text width so it wraps
+								 inside the card; a horizontal StackPanel would not. -->
+							<Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="Auto,*" Margin="0,4">
+								<CheckBox Grid.Column="0" IsChecked="{Binding EnableVision}" IsEnabled="{Binding IsVisionToggleEnabled}" VerticalAlignment="Center"
+										  ToolTip.Tip="Enables multimodal vision for the next manual start or restart. The backend must support vision and a compatible multimodal projector must be selected. Enabling vision adds additional memory requirements for the projector and its image encoding; exact requirements depend on the model and backend.">
+								</CheckBox>
+								<TextBlock Grid.Column="1" Classes="muted" VerticalAlignment="Center" Margin="8,0,0,0"
+										   Text="{Binding VisionStatusText}" TextWrapping="Wrap" />
+							</Grid>
 
-						<StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="0,4"
-									IsVisible="{Binding AreProjectorSettingsVisible}">
-							<Button Content="Browse…" Command="{Binding BrowseProjectorCommand}"
-									ToolTip.Tip="Browse for a multimodal projector file. The selection is revalidated against the selected model and backend immediately." />
-							<Button Content="Discover projectors" Command="{Binding DiscoverProjectorsCommand}"
-									ToolTip.Tip="Searches the configured model search directories for existing multimodal projector files and selects one only when compatibility with the selected model is established." />
-						</StackPanel>
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Multimodal projector" Margin="0,4,16,4"
+									   IsVisible="{Binding AreProjectorSettingsVisible}" />
+							<TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ProjectorPathText, Mode=TwoWay}" Margin="0,4"
+									 IsVisible="{Binding AreProjectorSettingsVisible}"
+									 PlaceholderText="Path to a compatible multimodal projector (.gguf)"
+									 ToolTip.Tip="The multimodal projector required for vision-capable models. Compatibility with the selected model is validated from GGUF metadata where possible; projector files are referenced in place and are never moved, renamed or modified." />
 
-						<TextBlock Grid.Row="4" Grid.Column="1" Classes="muted" Margin="0,2,0,0"
-								   Text="{Binding RestartNoticeText}" TextWrapping="Wrap" />
-					</Grid>
-				</StackPanel>
-			</Border>
+							<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Projector compatibility" Margin="0,4,16,4"
+									   IsVisible="{Binding AreProjectorSettingsVisible}" />
+							<TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ProjectorCompatibilityText}" TextWrapping="Wrap" Margin="0,4"
+									   IsVisible="{Binding AreProjectorSettingsVisible}"
+									   ToolTip.Tip="Compatibility is established from model and projector identity metadata where available; otherwise only file-name evidence is used. Where compatibility cannot be established it is reported as unverified rather than assumed." />
 
-			<!-- Monitoring settings -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Monitoring" FontWeight="SemiBold" />
-					<TextBlock Classes="muted" TextWrapping="Wrap"
-							   Text="Controls monitoring overhead and individual meter visibility. Changes take effect immediately; use Save settings to persist them. Hidden meters keep collecting data; disabled meters stop their optional data collection." />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Monitoring mode" Margin="0,4,16,4" />
-						<ComboBox Grid.Row="0" Grid.Column="1"
-								  ItemsSource="{Binding MonitoringModes}"
-								  SelectedItem="{Binding MonitoringMode, Mode=TwoWay}"
-								  Margin="0,4" HorizontalAlignment="Stretch" />
-						<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Hardware sampling interval (ms)" Margin="0,4,16,4" />
-						<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding MonitoringHardwareSamplingIntervalMs}" Minimum="100" Maximum="3600000" Increment="100" Margin="0,4" HorizontalAlignment="Stretch" />
-						<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Telemetry display refresh (ms, 0 = every update)" Margin="0,4,16,4" />
-						<NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding MonitoringTelemetryDisplayRefreshIntervalMs}" Minimum="0" Maximum="60000" Increment="100" Margin="0,4" HorizontalAlignment="Stretch" />
-						<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Live log viewer updates" Margin="0,4,16,4" />
-						<CheckBox Grid.Row="3" Grid.Column="1" IsChecked="{Binding EnableLiveLogViewer, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
-						<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Reset throughput statistics when the monitoring mode changes" Margin="0,4,16,4" TextWrapping="Wrap" />
-						<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding MonitoringResetStatisticsOnModeChange, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
-					</Grid>
+							<StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="12" Margin="0,4"
+										IsVisible="{Binding AreProjectorSettingsVisible}">
+								<Button Content="Browse…" Command="{Binding BrowseProjectorCommand}"
+										ToolTip.Tip="Browse for a multimodal projector file. The selection is revalidated against the selected model and backend immediately." />
+								<Button Content="Discover projectors" Command="{Binding DiscoverProjectorsCommand}"
+										ToolTip.Tip="Searches the configured model search directories for existing multimodal projector files and selects one only when compatibility with the selected model is established." />
+							</StackPanel>
 
-					<ItemsControl ItemsSource="{Binding MonitoringMetricRows}">
-						<ItemsControl.ItemTemplate>
-							<DataTemplate x:DataType="vm:MonitoringMetricRowModel">
-								<Grid ColumnDefinitions="*,170,Auto" Margin="0,2">
-									<TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-									<ComboBox Grid.Column="1"
+							<TextBlock Grid.Row="4" Grid.Column="1" Classes="muted" Margin="0,2,0,0"
+									   Text="{Binding RestartNoticeText}" TextWrapping="Wrap" />
+						</Grid>
+					</StackPanel>
+				</Expander>
+
+				<!-- Monitoring settings -->
+				<Expander IsExpanded="{Binding MonitoringSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Monitoring" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<TextBlock Classes="muted" TextWrapping="Wrap"
+								   Text="Controls monitoring overhead and individual meter visibility. Changes take effect immediately; use Save settings to persist them. Hidden meters keep collecting data; disabled meters stop their optional data collection." />
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Monitoring mode" Margin="0,4,16,4" />
+							<ComboBox Grid.Row="0" Grid.Column="1"
+									  ItemsSource="{Binding MonitoringModes}"
+									  SelectedItem="{Binding MonitoringMode, Mode=TwoWay}"
+									  Margin="0,4" HorizontalAlignment="Stretch" />
+							<TextBlock Grid.Row="1" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Hardware sampling interval (ms)" Margin="0,4,16,4" />
+							<NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding MonitoringHardwareSamplingIntervalMs}" Minimum="100" Maximum="3600000" Increment="100" Margin="0,4" HorizontalAlignment="Stretch" />
+							<TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Telemetry display refresh (ms, 0 = every update)" Margin="0,4,16,4" />
+							<NumericUpDown Grid.Row="2" Grid.Column="1" Value="{Binding MonitoringTelemetryDisplayRefreshIntervalMs}" Minimum="0" Maximum="60000" Increment="100" Margin="0,4" HorizontalAlignment="Stretch" />
+							<TextBlock Grid.Row="3" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Live log viewer updates" Margin="0,4,16,4" />
+							<CheckBox Grid.Row="3" Grid.Column="1" IsChecked="{Binding EnableLiveLogViewer, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
+							<TextBlock Grid.Row="4" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Reset throughput statistics when the monitoring mode changes" Margin="0,4,16,4" TextWrapping="Wrap" />
+							<CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding MonitoringResetStatisticsOnModeChange, Mode=TwoWay}" Margin="0,4" VerticalAlignment="Center" />
+						</Grid>
+
+						<ItemsControl ItemsSource="{Binding MonitoringMetricRows}">
+							<ItemsControl.ItemTemplate>
+								<DataTemplate x:DataType="vm:MonitoringMetricRowModel">
+									<Grid ColumnDefinitions="*,170,Auto" Margin="0,2">
+										<TextBlock Grid.Column="0" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+										<ComboBox Grid.Column="1"
 											  ItemsSource="{Binding AvailableStates}"
 											  SelectedItem="{Binding State, Mode=TwoWay}"
 											  Margin="8,0" />
-									<CheckBox Grid.Column="2"
+										<CheckBox Grid.Column="2"
 											  IsChecked="{Binding Unreliable, Mode=TwoWay}"
 											  IsVisible="{Binding ShowUnreliable}"
 											  Content="Unreliable sensor"
 											  VerticalAlignment="Center" />
-								</Grid>
-							</DataTemplate>
-						</ItemsControl.ItemTemplate>
-					</ItemsControl>
+									</Grid>
+								</DataTemplate>
+							</ItemsControl.ItemTemplate>
+						</ItemsControl>
 
-					<StackPanel Orientation="Horizontal" Spacing="12">
-						<Button Content="Reset monitoring to defaults" Command="{Binding ResetMonitoringCommand}" />
-						<TextBlock Classes="muted" VerticalAlignment="Center"
-								   Text="Standard = current behaviour, Performance = nonessential monitoring disabled, Custom = individual configuration." />
+						<StackPanel Orientation="Horizontal" Spacing="12">
+							<Button Content="Reset monitoring to defaults" Command="{Binding ResetMonitoringCommand}" />
+							<TextBlock Classes="muted" VerticalAlignment="Center"
+									   Text="Standard = current behaviour, Performance = nonessential monitoring disabled, Custom = individual configuration." />
+						</StackPanel>
 					</StackPanel>
-				</StackPanel>
-			</Border>
+				</Expander>
 
-			<!-- Generated launch command -->
-			<Border Classes="card">
-				<StackPanel Spacing="8">
-					<TextBlock Text="Generated launch command (secrets redacted)" FontWeight="SemiBold" />
-					<Grid ColumnDefinitions="260,*" RowDefinitions="Auto">
-						<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="OpenAI-compatible endpoint" Margin="0,4,16,4" />
-						<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding EndpointPreview}" Margin="0,4,0,4" />
-					</Grid>
-					<TextBox Text="{Binding LaunchCommandPreview, Mode=OneWay}"
-							 IsReadOnly="True"
-							 AcceptsReturn="True"
-							 TextWrapping="Wrap"
-							 MinHeight="160"
-							 FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
-							 Background="#FF1A1D24" />
-					<TextBlock Text="{Binding ValidationSummary}" TextWrapping="Wrap" />
-					<StackPanel Orientation="Horizontal" Spacing="12">
-						<Button Classes="accent" Content="Save settings" Command="{Binding SaveCommand}" />
-						<TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding StatusText}" />
+				<!-- Generated launch command -->
+				<Expander IsExpanded="{Binding LaunchCommandSectionExpanded, Mode=TwoWay}">
+					<Expander.Header>
+						<TextBlock Text="Generated launch command (secrets redacted)" FontWeight="SemiBold" />
+					</Expander.Header>
+					<StackPanel Spacing="8">
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto">
+							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="OpenAI-compatible endpoint" Margin="0,4,16,4" />
+							<TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding EndpointPreview}" Margin="0,4,0,4" />
+						</Grid>
+						<TextBox Text="{Binding LaunchCommandPreview, Mode=OneWay}"
+								 IsReadOnly="True"
+								 AcceptsReturn="True"
+								 TextWrapping="Wrap"
+								 MinHeight="160"
+								 FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+								 Background="#FF1A1D24" />
 					</StackPanel>
-				</StackPanel>
-			</Border>
+				</Expander>
+			</StackPanel>
+		</ScrollViewer>
+
+		<!-- Fixed footer: validation feedback, model availability warning and
+			 Save settings are always reachable, whatever the expansion state. -->
+		<StackPanel Grid.Row="2" Margin="24,0,24,24" Spacing="8">
+			<TextBlock Text="{Binding ValidationSummary}" TextWrapping="Wrap" />
+			<TextBlock Foreground="#FFE8A33D" TextWrapping="Wrap"
+					   IsVisible="{Binding HasModelPathWarning}"
+					   Text="{Binding ModelPathWarningText}" />
+			<StackPanel Orientation="Horizontal" Spacing="12">
+				<Button Classes="accent" Content="Save settings" Command="{Binding SaveCommand}" />
+				<TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding StatusText}" TextWrapping="Wrap" />
+			</StackPanel>
 		</StackPanel>
-	</ScrollViewer>
+	</Grid>
 
 </UserControl>

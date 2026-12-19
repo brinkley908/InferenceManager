@@ -1,15 +1,21 @@
 <UserControl xmlns="https://github.com/avaloniaui"
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			 xmlns:vm="using:InferenceManager.UI.ViewModels"
+			 xmlns:conv="using:InferenceManager.UI.Converters"
+			 xmlns:core="using:InferenceManager.Core"
 			 x:Class="InferenceManager.UI.Views.ProfilesView"
 			 x:DataType="vm:ProfilesViewModel">
+
+	<UserControl.Resources>
+		<conv:UtcToLocalDateConverter x:Key="UtcToLocalDate" />
+	</UserControl.Resources>
 
 	<ScrollViewer HorizontalScrollBarVisibility="Disabled"
 				  VerticalScrollBarVisibility="Auto">
 		<StackPanel Margin="24" Spacing="16" MaxWidth="900" HorizontalAlignment="Stretch">
 			<TextBlock Classes="sectionTitle" Text="Profiles" />
 			<TextBlock Classes="muted" TextWrapping="Wrap"
-					   Text="Named configuration snapshots of the shared settings. Selecting a profile does not change anything; applying it explicitly updates the live configuration. Applying never starts, stops or restarts inference — inference related changes take effect on the next manual start or restart. API keys are never stored in profiles and applying a profile preserves the currently configured API key." />
+					   Text="Named snapshots of the current configuration. Applying a profile updates the live configuration explicitly; it never starts, stops or restarts inference. API keys are never stored in profiles." />
 
 			<!-- Saved profiles -->
 			<Border Classes="card">
@@ -19,24 +25,40 @@
 							   Text="No saved profiles yet. Create one below from the current configuration." />
 					<ListBox ItemsSource="{Binding Profiles}"
 							 SelectedItem="{Binding SelectedProfile}"
-							 MinHeight="200">
+							 MaxHeight="240">
 						<ListBox.ItemTemplate>
-							<DataTemplate>
-								<StackPanel Spacing="2">
-									<TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-									<TextBlock Classes="muted" Text="{Binding CreatedUtc}" />
-									<TextBlock Classes="muted" IsVisible="{Binding IsProtectedBaseline}"
-											   Text="Protected verified baseline — restore point for the proven configuration." />
+							<DataTemplate x:DataType="core:ConfigurationProfile">
+								<StackPanel Orientation="Horizontal" Spacing="8">
+									<TextBlock Text="&#x2713;" FontWeight="Bold"
+											   IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
+									<StackPanel Spacing="2">
+										<TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+										<TextBlock Classes="muted"
+												   Text="{Binding CreatedUtc, Converter={StaticResource UtcToLocalDate}}" />
+										<TextBlock Classes="muted" IsVisible="{Binding IsProtectedBaseline}"
+												   Text="Protected verified baseline — immutable restore point for the proven configuration." />
+									</StackPanel>
 								</StackPanel>
 							</DataTemplate>
 						</ListBox.ItemTemplate>
 					</ListBox>
-					<StackPanel Orientation="Horizontal" Spacing="12">
+					<WrapPanel Orientation="Horizontal">
 						<Button Classes="accent" Content="Apply selected profile" Command="{Binding ApplySelectedProfileCommand}"
+								Margin="0,0,12,8"
 								ToolTip.Tip="Explicitly applies the selected profile to the current configuration. Inference related changes take effect on the next manual start or restart." />
+						<Button Content="Rename selected profile" Command="{Binding RenameSelectedProfileCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Renames the selected profile to the name entered in the name field below. The protected verified baseline cannot be renamed." />
+						<Button Content="Duplicate selected profile" Command="{Binding DuplicateSelectedProfileCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Creates a new, independent profile with a new identity from the selected profile's stored configuration snapshot. Credentials are never copied." />
+						<Button Content="Delete selected profile" Command="{Binding DeleteSelectedProfileCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Permanently deletes the selected profile after confirmation. The protected verified baseline cannot be deleted." />
 						<Button Content="Save current settings as protected baseline" Command="{Binding CreateProtectedBaselineCommand}"
+								Margin="0,0,12,8"
 								ToolTip.Tip="Saves the current configuration as the protected verified-baseline profile. Available only while no baseline exists." />
-					</StackPanel>
+					</WrapPanel>
 				</StackPanel>
 			</Border>
 
@@ -45,9 +67,11 @@
 				<StackPanel Spacing="8">
 					<TextBlock Text="Create profile from current settings" FontWeight="SemiBold" />
 					<TextBlock Classes="muted" TextWrapping="Wrap"
-							   Text="Captures every supported configuration field as an independent snapshot. API keys and other credentials are never included." />
-					<TextBox Text="{Binding NewProfileName}" PlaceholderText="Profile name" MaxWidth="400" HorizontalAlignment="Left" />
-					<Button Classes="accent" Content="Create profile" Command="{Binding CreateProfileCommand}" HorizontalAlignment="Left" />
+							   Text="Captures every supported configuration field as an independent snapshot. Credentials are never included." />
+					<TextBox Text="{Binding NewProfileName}" PlaceholderText="Profile name"
+							 HorizontalAlignment="Stretch" />
+					<Button Classes="accent" Content="Create profile" Command="{Binding CreateProfileCommand}"
+							HorizontalAlignment="Left" />
 				</StackPanel>
 			</Border>
 

@@ -34,8 +34,17 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     private bool _writeBackInProgress;
 
     public ConfigurationViewModel(AppServices services)
+        : this(services, profileManagement: null)
+    {
+    }
+
+    public ConfigurationViewModel(AppServices services, ProfilesViewModel? profileManagement)
     {
         _services = services;
+
+        // Profile management for the integrated toolbar and the Manage dialog.
+        // The supplied instance is shared with the dialog so both show one list.
+        ProfileManagement = profileManagement ?? new ProfilesViewModel(services);
 
         LoadFromSettings();
         RefreshDerivedText();
@@ -49,6 +58,11 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         RebuildMonitoringRows();
         _services.Settings.Monitoring.MetricsChanged += OnMonitoringMetricsChanged;
 
+        // Monitoring-only changes made elsewhere (for example applying a profile,
+        // which never raises a change on the root settings object) are reflected
+        // in this page's monitoring controls through the shared object itself.
+        _services.Settings.Monitoring.PropertyChanged += OnMonitoringSettingsPropertyChanged;
+
         // Per-GPU monitoring rows appear as soon as GPUs are discovered; the
         // stable hardware identifier (PCI device id) keys the configuration,
         // never the enumeration index, wherever it is available.
@@ -60,6 +74,70 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
                 RegisterDiscoveredGpus(latest);
             }
         }
+    }
+
+    /// <summary>
+    /// Profile management backing the integrated Configuration toolbar: saved
+    /// profile dropdown, Apply, Save profile, Save as… and the Manage dialog.
+    /// Selecting a profile never applies it; only the explicit Apply command
+    /// restores a profile into the shared working configuration.
+    /// </summary>
+    public ProfilesViewModel ProfileManagement { get; }
+
+    /// <summary>
+    /// Raised when the user requests the Manage Profiles dialog from the
+    /// Configuration toolbar. The application window owns the dialog.
+    /// </summary>
+    public event Action? ManageProfilesRequested;
+
+    [RelayCommand]
+    private void ManageProfiles() => ManageProfilesRequested?.Invoke();
+
+    // ---- Collapsible configuration sections ----
+    // Expansion state lives on the view model, so it survives page navigation
+    // for the application session. Collapsing never resets values, removes
+    // bindings or affects validation: only the visibility of the section body
+    // changes. Inference settings start expanded; the less frequently used
+    // sections start collapsed.
+
+    [ObservableProperty]
+    private bool _pathsSectionExpanded;
+
+    [ObservableProperty]
+    private bool _networkSectionExpanded;
+
+    [ObservableProperty]
+    private bool _inferenceSectionExpanded = true;
+
+    [ObservableProperty]
+    private bool _visionSectionExpanded;
+
+    [ObservableProperty]
+    private bool _monitoringSectionExpanded;
+
+    [ObservableProperty]
+    private bool _launchCommandSectionExpanded;
+
+    [RelayCommand]
+    private void ExpandAllSections()
+    {
+        PathsSectionExpanded = true;
+        NetworkSectionExpanded = true;
+        InferenceSectionExpanded = true;
+        VisionSectionExpanded = true;
+        MonitoringSectionExpanded = true;
+        LaunchCommandSectionExpanded = true;
+    }
+
+    [RelayCommand]
+    private void CollapseAllSections()
+    {
+        PathsSectionExpanded = false;
+        NetworkSectionExpanded = false;
+        InferenceSectionExpanded = false;
+        VisionSectionExpanded = false;
+        MonitoringSectionExpanded = false;
+        LaunchCommandSectionExpanded = false;
     }
 
     /// <summary>Rows for the Monitoring settings section: global metric preferences plus per-GPU overrides.</summary>
@@ -157,6 +235,49 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     private static readonly Action<Action> UiPost = static action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
 
     private void OnMonitoringMetricsChanged() => UiPost(RebuildMonitoringRows);
+
+    /// <summary>
+    /// Reflects monitoring-only changes made on the shared monitoring object —
+    /// for example by applying a configuration profile, which mutates the
+    /// monitoring settings in place without raising a change on the root
+    /// settings object. The local controls are updated without writing back,
+    /// so no feedback loop and no inference lifecycle effect occurs.
+    /// </summary>
+    private void OnMonitoringSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        _isLoading = true;
+        try
+        {
+            var monitoring = _services.Settings.Monitoring;
+            switch (e.PropertyName)
+            {
+                case nameof(MonitoringSettings.Mode):
+                    MonitoringMode = monitoring.Mode;
+                    break;
+                case nameof(MonitoringSettings.HardwareSamplingIntervalMs):
+                    MonitoringHardwareSamplingIntervalMs = monitoring.HardwareSamplingIntervalMs;
+                    break;
+                case nameof(MonitoringSettings.TelemetryDisplayRefreshIntervalMs):
+                    MonitoringTelemetryDisplayRefreshIntervalMs = monitoring.TelemetryDisplayRefreshIntervalMs;
+                    break;
+                case nameof(MonitoringSettings.EnableLiveLogViewer):
+                    EnableLiveLogViewer = monitoring.EnableLiveLogViewer;
+                    break;
+                case nameof(MonitoringSettings.ResetStatisticsOnModeChange):
+                    MonitoringResetStatisticsOnModeChange = monitoring.ResetStatisticsOnModeChange;
+                    break;
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
 
     private void OnHardwareSampledForMonitoringRows(HardwareSnapshot snapshot)
     {
@@ -571,6 +692,18 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     [ObservableProperty]
     private string _validationSummary = string.Empty;
 
+    /// <summary>
+    /// Persistent warning shown whenever the configured model path is set but
+    /// the file is unavailable. The configured path is retained exactly — it is
+    /// never cleared and never silently replaced with another model.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasModelPathWarning))]
+    private string _modelPathWarningText = string.Empty;
+
+    /// <summary>Whether the configured model file is currently unavailable.</summary>
+    public bool HasModelPathWarning => !string.IsNullOrEmpty(ModelPathWarningText);
+
     [ObservableProperty]
     private string _statusText = string.Empty;
 
@@ -688,7 +821,17 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         LaunchCommandPreview = LaunchCommandBuilder.BuildPreview(_services.Settings);
         EndpointPreview = LaunchCommandBuilder.BuildEndpoint(_services.Settings);
 
-        var issues = _services.Settings.Validate();
+        var issues = _services.Settings.Validate().ToList();
+
+        // A configured-but-unavailable model file is reported persistently. The
+        // configured path itself is never modified and no substitute model is
+        // ever chosen silently.
+        var modelPath = _services.Settings.SelectedModelPath;
+        ModelPathWarningText = !string.IsNullOrWhiteSpace(modelPath) && !File.Exists(modelPath)
+            ? "Configured model file is unavailable: " + modelPath
+                + " — the configured path is retained and never substituted. Select a valid model on the Models page or restore the file; inference cannot start until then."
+            : string.Empty;
+
         ValidationSummary = issues.Count == 0
             ? "Configuration is valid."
             : string.Join(Environment.NewLine, issues.Select(issue => "• " + issue));
