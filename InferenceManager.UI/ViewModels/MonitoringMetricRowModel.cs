@@ -36,10 +36,12 @@ public static class MonitoringMetricNames
 }
 
 /// <summary>
-/// One editable row of the monitoring settings: a metric name, a visibility
-/// state (displayed / hidden / disabled) and, for hardware sensors, an
-/// "unreliable" flag. Reads and writes go straight to the shared
-/// <see cref="MonitoringSettings"/>, so changes take effect immediately.
+/// One editable row of the monitoring settings: a metric name, an on/off
+/// switch and, for hardware sensors, an "unreliable" flag. Reads and writes go
+/// straight to the shared <see cref="MonitoringSettings"/>, so changes take
+/// effect immediately. Switching a metric off hides it and disables its
+/// optional data collection; there is no state that hides a metric while
+/// continuing its collection.
 /// </summary>
 public sealed class MonitoringMetricRowModel
 {
@@ -69,17 +71,15 @@ public sealed class MonitoringMetricRowModel
     /// <summary>Hardware sensors can be marked unreliable; telemetry metrics cannot.</summary>
     public bool ShowUnreliable { get; }
 
-    public IReadOnlyList<MonitoringMetricState> AvailableStates { get; } = new[]
+    /// <summary>
+    /// True when the metric is switched on (displayed and collected). Legacy
+    /// Hidden states read as off. Switching off writes Disabled so no new
+    /// settings ever persist the superseded Hidden value.
+    /// </summary>
+    public bool Enabled
     {
-        MonitoringMetricState.Displayed,
-        MonitoringMetricState.Hidden,
-        MonitoringMetricState.Disabled,
-    };
-
-    public MonitoringMetricState State
-    {
-        get => _getState();
-        set => _setState(value);
+        get => _getState() == MonitoringMetricState.Displayed;
+        set => _setState(value ? MonitoringMetricState.Displayed : MonitoringMetricState.Disabled);
     }
 
     public bool Unreliable

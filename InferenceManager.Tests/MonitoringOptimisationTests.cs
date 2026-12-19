@@ -221,11 +221,12 @@ public sealed class MonitoringOptimisationTests
         Assert.False(settings.GpuMetricPreferences.ContainsKey("index:0"));
         Assert.False(settings.GpuMetricPreferences.ContainsKey("0000:01:00.0"));
         Assert.Equal(MonitoringMetricState.Disabled, settings.GetGpuState("GPU-unique-0", MonitoringMetric.GpuFan));
-        Assert.Equal(MonitoringMetricState.Hidden, settings.GetGpuState("GPU-unique-0", MonitoringMetric.GpuPower));
+        // Legacy Hidden states read as off; migration preserves the entry.
+        Assert.Equal(MonitoringMetricState.Disabled, settings.GetGpuState("GPU-unique-0", MonitoringMetric.GpuPower));
 
         // The ambiguous device-type key is preserved untouched, never assigned
         // to the wrong card.
-        Assert.Equal(MonitoringMetricState.Hidden, settings.GetGpuState("10de:2786", MonitoringMetric.GpuTemperature));
+        Assert.Equal(MonitoringMetricState.Disabled, settings.GetGpuState("10de:2786", MonitoringMetric.GpuTemperature));
         Assert.True(settings.GpuMetricPreferences.ContainsKey("10de:2786"));
 
         // Migration is idempotent.

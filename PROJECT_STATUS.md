@@ -1,24 +1,16 @@
 # Atlas — Inference Manager (AIM)
 
-19 December 2026 · DEVBOY · G:\AI\InferenceManager · main at ad3fcd7 (profile foundation)
+19 December 2026 · Richard accepted Task 9c.1R and committed combined profile management and recovery on main at `33d13b4`. Independent Windows Release verification passed with 372 tests, zero failures or skips. AIGEN10 acceptance used build `20261219145910942Z` (pre-commit `ad3fcd7+dirty`).
 
-**9c.1R recovery complete. Linux runtime acceptance pending.** 9c management and recovery remain uncommitted together. At reconciliation, eight tracked implementation files were modified and five C# files were untracked (two dialogs, date converter and two test suites). AGENTS.md and this checkpoint are also untracked. Nothing staged. Include untracked work in review.
-
-Earlier Linux checks confirmed profile creation, persistence, baseline creation, context restoration (98,304 → 65,536 → 98,304), rename, duplication, baseline controls and delete cancellation. Successful deletion was unconfirmed. 9c had 364 independently verified tests.
-
-The Windows recovery report records a successful Release build and **372 passed, 0 failed, 0 skipped** (364 + 8). No interactive UI acceptance. Configuration now hosts the shared profile manager, explicit Apply, confirmed overwrite, Save as without applying, separate Save settings and six collapsible sections. Exact saved model paths are restored or retained with a warning. Monitoring changes refresh the controls.
+Linux checks covered profile management and baseline safeguards, explicit Apply, overwrite and cancellation, section state, exact model selection after discovery, redacted text-only preview and two-way monitoring restoration. Baseline reapplied (98,304 tokens, 2000 ms, GPU temperature displayed). Inference stayed stopped. Running-server behaviour and live vision remain untested. See `InferenceManager-9c1R-LinuxAcceptance-Report.md` in Windows Downloads.
 
 ## Next step
 
-Independent Windows verification passed 19 December at 14:55 UTC. Release build clean, 372 passed, zero failed/skipped. Git diff check passed and candidate hashes stayed unchanged. See InferenceManager-9c1R-WindowsVerification-Report.md in Windows Downloads. Reuse this evidence for unchanged source.
+**9c.2–9c.2e uncommitted. Linux acceptance pending.** Windows Release build clean, 399 passed, zero failures/skips. Independent same-index GPU swaps verified visibility and warning identity. Include untracked MonitoringSensorReliabilityTests.cs in review.
 
-Linux package verified at `publish/InferenceManager-linux-x64.zip` (build 20261219145910942Z, ad3fcd7 dirty). Next, Richard transfers this ZIP and follows InferenceManager-9c1R-LinuxPublish-Report.md in Windows Downloads for guarded installation. Check the footer without starting inference, then on AIGEN10:
+Richard transfers `publish/InferenceManager-linux-x64.zip` and follows InferenceManager-9c2e-LinuxPublish-Report.md in Downloads. Verify footer 20261219202121716Z (33d13b4+dirty). With inference stopped, retest the 9c.2b RTX 3070 fan warning failure across multiple samples, check global and individual flags and restore previous settings.
 
-- Resize and scroll. Verify fixed controls, expansion, values and validation across navigation.
-- Use a disposable Save as snapshot. Selection must leave settings unchanged. Open Manage twice, check one prompt per action, independent rename, overwrite cancellation, protected baseline and deletion of a disposable copy.
-- Apply after temporary unsaved changes. Check context, exact model, vision/projector state after model switches, redacted preview and monitoring-only refresh. Preserve live credentials. Only Save settings persists working settings. Restore prior values. Use safe fixtures for missing paths. No automatic inference actions.
-
-Richard reviews and commits after acceptance. Record SHA, test totals and observed Linux results.
+- Later review toolbar wrapping, clipped profile descriptions, stale status messages, first-open model discovery and the incompatible projector path shown while vision is off.
 
 ## Remaining roadmap
 
@@ -30,3 +22,10 @@ Richard reviews and commits after acceptance. Record SHA, test totals and observ
 ## Evidence and time
 
 Windows Downloads holds AIM_Local_Project_Handover_2026-12-19.md (supersedes 18 December) and InferenceManager-ConfigurationProfileRecovery-Report.md. Handover estimate ≈14h28m includes setup and ~80m recovery. The recovery report gives ~85m (13:00–14:25 UTC), yielding a reconciled ≈14h34m through 9c.1R using ~35m for 9b. Carry this total once. Includes interrupted Task 7, excludes unknown 8c time, unmeasured 9c.1 interruption, documentation review and independent/manual checks.
+
+9c.2 local implementation ~61m (16:05–17:06 UTC, ETA 8–15m), cumulative ~15h35m. Independent verification ~6s excluded. See InferenceManager-MonitoringSimplification-Report.md in Downloads.
+9c.2a ~6m (17:17–17:23 UTC, ETA 3–5m), cumulative ~15h41m. Independent verification ~6s and compatibility probes excluded. See InferenceManager-MonitoringCorrection-Report.md in Downloads.
+9c.2b reported ~37m (18:04–18:42 UTC, ETA 3–5m), cumulative ~16h18m excluding independent checks and packaging. See InferenceManager-MonitoringSerialization-Report.md in Downloads.
+9c.2c 8m14s (18:57:35–19:05:49 UTC, ETA 3–5m), cumulative ~16h26m. Independent verification ~6s excluded. See InferenceManager-SensorReliability-Report.md in Downloads.
+9c.2d dispatch to finish 51m07s including interruption (19:10:47–20:01:54 UTC). Resumed 6m19s, earlier active time unknown. Recorded implementation time at least ~16h32m excluding unknown portion and independent verification (~7s). See InferenceManager-CompleteSensorReliability-Report.md in Downloads.
+9c.2e 7m33s (20:11:38–20:19:11 UTC), cumulative at least ~16h40m excluding independent checks and packaging. See InferenceManager-GpuIdentityCorrection-Report.md in Downloads.

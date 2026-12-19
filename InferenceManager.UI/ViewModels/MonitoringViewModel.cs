@@ -189,6 +189,8 @@ public sealed partial class MonitoringViewModel : ViewModelBase
     private void OnMonitoringMetricsChanged() => _uiPost(() =>
     {
         OnPropertyChanged(nameof(IsCpuUtilizationVisible));
+        OnPropertyChanged(nameof(CpuUtilizationValue));
+        OnPropertyChanged(nameof(SystemMemoryValue));
         OnPropertyChanged(nameof(IsSystemMemoryVisible));
         OnPropertyChanged(nameof(IsGenerationThroughputVisible));
         OnPropertyChanged(nameof(IsPromptThroughputVisible));
@@ -252,12 +254,15 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         ? Snapshot.Inventory.Gpus.Count.ToString()
         : Snapshot is null ? MetricFormat.NotAvailable : "0";
 
-    public string CpuUtilizationValue => MetricFormat.FormatPercent(Snapshot?.CpuUtilizationPercent);
+    public string CpuUtilizationValue => SensorReliabilityText.Apply(
+        MetricFormat.FormatPercent(Snapshot?.CpuUtilizationPercent),
+        _monitoringSettings.IsUnreliable(MonitoringMetric.CpuUtilization));
 
     public double? CpuUtilizationProgress => Snapshot?.CpuUtilizationPercent;
 
-    public string SystemMemoryValue => MetricFormat.FormatBytesPair(
-        Snapshot?.SystemMemoryUsedBytes, Snapshot?.SystemMemoryTotalBytes);
+    public string SystemMemoryValue => SensorReliabilityText.Apply(
+        MetricFormat.FormatBytesPair(Snapshot?.SystemMemoryUsedBytes, Snapshot?.SystemMemoryTotalBytes),
+        _monitoringSettings.IsUnreliable(MonitoringMetric.SystemMemory));
 
     public double? SystemMemoryProgress => RatioPercent(
         Snapshot?.SystemMemoryUsedBytes, Snapshot?.SystemMemoryTotalBytes);
@@ -528,6 +533,10 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         {
             for (var i = 0; i < merged.Count; i++)
             {
+                // UpdateFrom derives every displayed reading (including the
+                // reliability indicators) from the new sample and the current
+                // preferences in a single idempotent formatting pass, so no
+                // second pass is needed on this path.
                 Gpus[i].UpdateFrom(merged[i]);
             }
 
@@ -547,6 +556,20 @@ public sealed partial class MonitoringViewModel : ViewModelBase
         used.HasValue && total.HasValue && total.Value > 0
             ? Math.Clamp(used.Value / (double)total.Value * 100.0, 0, 100)
             : null;
+}
+
+/// <summary>
+/// Single source of the sensor reliability warning wording. The suffix is always
+/// appended to a freshly formatted reading, never to an already-suffixed string,
+/// so repeated formatting can never accumulate duplicate warnings and clearing
+/// the preference immediately restores the plain reading.
+/// </summary>
+internal static class SensorReliabilityText
+{
+    internal const string UnreliableSuffix = " (sensor unreliable)";
+
+    internal static string Apply(string value, bool unreliable) =>
+        unreliable ? value + UnreliableSuffix : value;
 }
 
 /// <summary>
@@ -616,39 +639,105 @@ public sealed partial class GpuCardModel : ViewModelBase
     /// <summary>Stable configuration key for this GPU's monitoring preferences.</summary>
     public string StableKey => _stableKey;
 
+    /// <summary>The shared monitoring settings backing this card's preferences, once applied.</summary>
+    private MonitoringSettings? _settings;
+
+    /// <summary>
+    /// Effective reliability for one GPU metric: the global preference OR the
+    /// individual per-GPU preference. Clearing the global flag never touches
+    /// stored per-GPU flags, and changing either never affects the metric's
+    /// enabled state.
+    /// </summary>
+    private static bool IsSensorFlagged(MonitoringSettings? settings, string gpuKey, MonitoringMetric metric) =>
+        settings is not null && (settings.IsUnreliable(metric) || settings.IsGpuMetricUnreliable(gpuKey, metric));
+
+    /// <summary>
+    /// Derives every sensor display string (utilisation, memory, temperature,
+    /// power and fan) from the latest underlying measurements and the current
+    /// reliability preferences. This is the single formatting path for sensor
+    /// text: it is idempotent, so calling it after every sample and every
+    /// preference change always yields exactly one warning suffix per flagged
+    /// sensor, and clearing all applicable flags immediately restores the plain
+    /// reading. Measurements and their units are always the real ones.
+    /// </summary>
+    private void FormatSensorReadings()
+    {
+        var settings = _settings;
+        var key = StableKey;
+
+        Utilization = SensorReliabilityText.Apply(
+            MetricFormat.FormatPercent(LatestUtilizationPercent),
+            IsSensorFlagged(settings, key, MonitoringMetric.GpuUtilization));
+        Memory = SensorReliabilityText.Apply(
+            MetricFormat.FormatBytesPair(LatestMemoryUsedBytes, LatestMemoryTotalBytes),
+            IsSensorFlagged(settings, key, MonitoringMetric.GpuMemory));
+        Fan = SensorReliabilityText.Apply(
+            MetricFormat.FormatFanSpeed(LatestFanPercent),
+            IsSensorFlagged(settings, key, MonitoringMetric.GpuFan));
+        Temperature = SensorReliabilityText.Apply(
+            MetricFormat.FormatTemperature(LatestTemperatureCelsius),
+            IsSensorFlagged(settings, key, MonitoringMetric.GpuTemperature));
+        Power = SensorReliabilityText.Apply(
+            MetricFormat.FormatPower(LatestPowerWatts),
+            IsSensorFlagged(settings, key, MonitoringMetric.GpuPower));
+    }
+
     /// <summary>Applies this GPU's per-GPU and global visibility preferences to the card rows.</summary>
     public void ApplyMonitoringSettings(MonitoringSettings settings)
     {
+        _settings = settings;
+        ApplyMetricVisibility();
+
+        // Unreliable sensors are displayed but clearly flagged. The reading is
+        // re-derived from the latest measurement every time, so this is safe to
+        // call repeatedly without duplicating the warning suffix.
+        FormatSensorReadings();
+    }
+
+    /// <summary>
+    /// Recomputes all five metric row visibility flags from the current
+    /// preferences for this card's stable GPU key. No-op until monitoring
+    /// settings have been applied. Called on every identity change so that a
+    /// replacement GPU at the same index inherits its own preferences rather
+    /// than the previous device's.
+    /// </summary>
+    private void ApplyMetricVisibility()
+    {
+        var settings = _settings;
+        if (settings is null)
+        {
+            return;
+        }
+
         var key = StableKey;
         IsUtilizationVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuUtilization);
         IsMemoryVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuMemory);
         IsTemperatureVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuTemperature);
         IsPowerVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuPower);
         IsFanVisible = IsMetricRowVisible(settings, key, MonitoringMetric.GpuFan);
-
-        // Unreliable sensors are displayed but clearly flagged.
-        Fan = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuFan)
-            ? Fan + " (sensor unreliable)"
-            : MetricFormat.FormatFanSpeed(LatestFanPercent);
-        Temperature = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuTemperature)
-            ? Temperature + " (sensor unreliable)"
-            : MetricFormat.FormatTemperature(LatestTemperatureCelsius);
-        Power = settings.IsGpuMetricUnreliable(key, MonitoringMetric.GpuPower)
-            ? Power + " (sensor unreliable)"
-            : MetricFormat.FormatPower(LatestPowerWatts);
     }
 
     private static bool IsMetricRowVisible(MonitoringSettings settings, string gpuKey, MonitoringMetric metric) =>
         settings.GetGpuState(gpuKey, metric) != MonitoringMetricState.Disabled
         && settings.GetGpuState(gpuKey, metric) != MonitoringMetricState.Hidden;
 
+    private double? LatestUtilizationPercent;
+    private long? LatestMemoryUsedBytes;
+    private long? LatestMemoryTotalBytes;
     private double? LatestFanPercent;
     private double? LatestTemperatureCelsius;
     private double? LatestPowerWatts;
 
     public void UpdateFrom(GpuDisplayInfo gpu)
     {
+        // When the physical GPU behind this card changes (e.g. a replacement
+        // device at the same index), the stable key changes with it and the
+        // metric visibility preferences must be recalculated for the new
+        // identity. Unchanged identities skip the recalculation entirely.
+        var previousKey = _stableKey;
         _stableKey = MonitoringSettings.StableKey(gpu.Uuid, gpu.DeviceId, gpu.Index);
+        var identityChanged = !string.Equals(previousKey, _stableKey, StringComparison.Ordinal);
+
         var name = MetricFormat.OrNotAvailable(gpu.Name);
         Title = "GPU " + gpu.Index + " — " + name;
 
@@ -661,20 +750,25 @@ public sealed partial class GpuCardModel : ViewModelBase
         Identity = identity;
 
         var sample = gpu.Sample;
-        Utilization = MetricFormat.FormatPercent(sample?.UtilizationPercent);
         UtilizationProgress = sample?.UtilizationPercent;
         HasUtilization = sample?.UtilizationPercent.HasValue == true;
-        Memory = MetricFormat.FormatBytesPair(sample?.MemoryUsedBytes, sample?.MemoryTotalBytes);
         MemoryProgress = sample is { MemoryUsedBytes: { } used, MemoryTotalBytes: { } total } && total > 0
             ? Math.Clamp(used / (double)total * 100.0, 0, 100)
             : null;
         HasMemory = MemoryProgress.HasValue;
+        LatestUtilizationPercent = sample?.UtilizationPercent;
+        LatestMemoryUsedBytes = sample?.MemoryUsedBytes;
+        LatestMemoryTotalBytes = sample?.MemoryTotalBytes;
         LatestTemperatureCelsius = sample?.TemperatureCelsius;
         LatestPowerWatts = sample?.PowerDrawWatts;
         LatestFanPercent = sample?.FanSpeedPercent;
-        Temperature = MetricFormat.FormatTemperature(LatestTemperatureCelsius);
-        Power = MetricFormat.FormatPower(LatestPowerWatts);
-        Fan = MetricFormat.FormatFanSpeed(LatestFanPercent);
+
+        if (identityChanged)
+        {
+            ApplyMetricVisibility();
+        }
+
+        FormatSensorReadings();
     }
 }
 

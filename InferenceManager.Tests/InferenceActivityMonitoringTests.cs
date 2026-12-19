@@ -1134,7 +1134,7 @@ public sealed class SuspendedTelemetryPresentationTests
     }
 
     [Fact]
-    public void HiddenSlotActivityMetricHidesSlotsSection()
+    public void OffSlotActivityMetricHidesSlotsSection()
     {
         using var fixture = new Fixture();
         FeedLiveActivity(fixture.Source);
@@ -1144,9 +1144,10 @@ public sealed class SuspendedTelemetryPresentationTests
         var monitoringNotifications = new List<string?>();
         ((INotifyPropertyChanged)fixture.Monitoring).PropertyChanged += (_, e) => monitoringNotifications.Add(e.PropertyName);
 
-        // Hiding the SlotActivity metric (hidden = still collected, never
-        // displayed) must also hide the whole slots section: heading and cards
-        // share IsSlotsSectionVisible, so frozen cards are never presented.
+        // Switching the SlotActivity metric off (including the legacy Hidden
+        // value, which now behaves as off) must also hide the whole slots
+        // section: heading and cards share IsSlotsSectionVisible, so frozen
+        // cards are never presented.
         fixture.Settings.SetState(MonitoringMetric.SlotActivity, MonitoringMetricState.Hidden);
 
         Assert.False(fixture.Monitoring.IsSlotsSectionVisible);

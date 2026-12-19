@@ -94,6 +94,27 @@ public sealed class MonitoringBehaviourTests
     }
 
     [Fact]
+    public void LegacyHiddenGpuMetricsStopTheSharedSource()
+    {
+        // Legacy Hidden settings (written by older versions) behave as off:
+        // they never keep the shared GPU source alive on their own, and
+        // switching one metric back on resumes it.
+        var settings = new MonitoringSettings();
+        foreach (var metric in MonitoringSettings.GpuMetrics)
+        {
+            settings.SetState(metric, MonitoringMetricState.Hidden);
+        }
+
+        Assert.False(settings.IsGpuSourceNeeded);
+
+        settings.SetState(MonitoringMetric.GpuFan, MonitoringMetricState.Displayed);
+        Assert.True(settings.IsGpuSourceNeeded);
+
+        settings.SetState(MonitoringMetric.GpuFan, MonitoringMetricState.Disabled);
+        Assert.False(settings.IsGpuSourceNeeded);
+    }
+
+    [Fact]
     public async Task DisablingAllHostMetricsStopsHostReadsAndResumesWhenNeeded()
     {
         var settings = new MonitoringSettings();

@@ -140,8 +140,17 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         LaunchCommandSectionExpanded = false;
     }
 
-    /// <summary>Rows for the Monitoring settings section: global metric preferences plus per-GPU overrides.</summary>
-    public ObservableCollection<MonitoringMetricRowModel> MonitoringMetricRows { get; } = new();
+    // Monitoring metric rows are grouped for the Configuration layout so that
+    // the on/off switches stay aligned in one column: shared hardware sensors,
+    // telemetry derived from the server output, and the per-GPU overrides that
+    // appear once GPUs have been discovered.
+    public ObservableCollection<MonitoringMetricRowModel> MonitoringHardwareRows { get; } = new();
+    public ObservableCollection<MonitoringMetricRowModel> MonitoringTelemetryRows { get; } = new();
+    public ObservableCollection<MonitoringMetricRowModel> MonitoringGpuRows { get; } = new();
+
+    /// <summary>True when at least one per-GPU row exists, so that group heading is shown.</summary>
+    [ObservableProperty]
+    private bool _hasGpuMonitoringRows;
 
     /// <summary>All monitoring presets, for the mode selector.</summary>
     public IReadOnlyList<MonitoringMode> MonitoringModes { get; } = new[]
@@ -321,19 +330,30 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
 
     private void RebuildMonitoringRows()
     {
-        var rows = new List<MonitoringMetricRowModel>();
+        var hardwareRows = new List<MonitoringMetricRowModel>();
+        var telemetryRows = new List<MonitoringMetricRowModel>();
+        var gpuRows = new List<MonitoringMetricRowModel>();
         var monitoring = _services.Settings.Monitoring;
 
         foreach (var metric in MonitoringSettings.AllMetrics)
         {
             var captured = metric;
-            rows.Add(new MonitoringMetricRowModel(
+            var row = new MonitoringMetricRowModel(
                 MonitoringMetricNames.Name(captured),
                 MonitoringSettings.HardwareSensorMetrics.Contains(captured),
                 () => monitoring.GetState(captured),
                 state => monitoring.SetState(captured, state),
                 () => monitoring.IsUnreliable(captured),
-                unreliable => monitoring.SetUnreliable(captured, unreliable)));
+                unreliable => monitoring.SetUnreliable(captured, unreliable));
+
+            if (MonitoringSettings.HardwareSensorMetrics.Contains(captured))
+            {
+                hardwareRows.Add(row);
+            }
+            else
+            {
+                telemetryRows.Add(row);
+            }
         }
 
         foreach (var (key, gpuName) in _gpuNames)
@@ -342,7 +362,7 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             {
                 var capturedKey = key;
                 var capturedMetric = metric;
-                rows.Add(new MonitoringMetricRowModel(
+                gpuRows.Add(new MonitoringMetricRowModel(
                     gpuName + " — " + MonitoringMetricNames.Name(capturedMetric),
                     showUnreliable: true,
                     () => monitoring.GetGpuState(capturedKey, capturedMetric),
@@ -352,10 +372,18 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             }
         }
 
-        MonitoringMetricRows.Clear();
+        ReplaceRows(MonitoringHardwareRows, hardwareRows);
+        ReplaceRows(MonitoringTelemetryRows, telemetryRows);
+        ReplaceRows(MonitoringGpuRows, gpuRows);
+        HasGpuMonitoringRows = gpuRows.Count > 0;
+    }
+
+    private static void ReplaceRows(ObservableCollection<MonitoringMetricRowModel> target, List<MonitoringMetricRowModel> rows)
+    {
+        target.Clear();
         foreach (var row in rows)
         {
-            MonitoringMetricRows.Add(row);
+            target.Add(row);
         }
     }
 

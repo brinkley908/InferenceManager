@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace InferenceManager.Core;
 
@@ -43,9 +44,12 @@ public enum MonitoringMetric
 }
 
 /// <summary>
-/// Per-metric visibility preference. Distinguishes hiding from disabling:
-/// a Hidden metric is still collected (its data source keeps running) but is
-/// never displayed; a Disabled metric is neither displayed nor collected.
+/// Per-metric on/off preference. Displayed means the metric is shown and its
+/// optional collection is enabled; Disabled means it is hidden and its optional
+/// collection is stopped. Hidden is a legacy value kept only so that settings
+/// files and profiles written by older versions remain readable: it is treated
+/// exactly like Disabled (off). New code only writes Displayed or Disabled.
+/// The numeric values must never be renumbered.
 /// </summary>
 public enum MonitoringMetricState
 {
@@ -57,7 +61,16 @@ public enum MonitoringMetricState
 /// <summary>Mutable per-metric preference record used for JSON persistence.</summary>
 public sealed class MonitoringMetricPreference
 {
-    public MonitoringMetricState State { get; set; } = MonitoringMetricState.Displayed;
+    /// <summary>
+    /// The explicit per-metric state override. Null means no explicit override:
+    /// the metric inherits the global preference. Entries created only to record
+    /// an unreliable-sensor flag leave this null so that later global changes
+    /// still take effect. The property is omitted from JSON when null so that
+    /// files written by this build remain readable by the previous assembly,
+    /// which requires a State value (it interprets its absence as Displayed).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MonitoringMetricState? State { get; set; }
 
     /// <summary>
     /// True when the underlying sensor is known to be unreliable — for example
@@ -237,13 +250,22 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
 
     // ---- Global metric state ----
 
+    /// <summary>
+    /// Maps the legacy Hidden state onto the current off state so that settings
+    /// and profiles written by older versions behave like Disabled without being
+    /// rewritten. The persisted numeric values are preserved untouched.
+    /// </summary>
+    private static MonitoringMetricState NormalizeState(MonitoringMetricState state)
+        => state == MonitoringMetricState.Hidden ? MonitoringMetricState.Disabled : state;
+
     /// <summary>Effective state of a globally configured metric.</summary>
     public MonitoringMetricState GetState(MonitoringMetric metric)
     {
         lock (_gate)
         {
             return _metricPreferences.TryGetValue(metric, out var preference)
-                ? preference.State
+                   && preference.State is MonitoringMetricState state
+                ? NormalizeState(state)
                 : MonitoringMetricState.Displayed;
         }
     }
@@ -262,10 +284,10 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         RaiseMetricsChanged();
     }
 
-    /// <summary>True when a disabled metric must not be collected.</summary>
-    public bool IsCollecting(MonitoringMetric metric) => GetState(metric) != MonitoringMetricState.Disabled;
+    /// <summary>True when an enabled (on) metric is collected.</summary>
+    public bool IsCollecting(MonitoringMetric metric) => GetState(metric) == MonitoringMetricState.Displayed;
 
-    /// <summary>True when a non-disabled metric may be displayed.</summary>
+    /// <summary>True when an enabled (on) metric may be displayed.</summary>
     public bool IsDisplayed(MonitoringMetric metric) => GetState(metric) == MonitoringMetricState.Displayed;
 
     public bool IsUnreliable(MonitoringMetric metric)
@@ -291,7 +313,7 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         {
             _metricPreferences[metric] = new MonitoringMetricPreference
             {
-                State = _metricPreferences.TryGetValue(metric, out var existing) ? existing.State : MonitoringMetricState.Displayed,
+                State = _metricPreferences.TryGetValue(metric, out var existing) ? existing.State : null,
                 Unreliable = unreliable,
             };
         }
@@ -418,12 +440,15 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
         lock (_gate)
         {
             if (_gpuMetricPreferences.TryGetValue(gpuKey, out var overrides)
-                && overrides.TryGetValue(metric, out var preference))
+                && overrides.TryGetValue(metric, out var preference)
+                && preference.State is MonitoringMetricState state)
             {
-                return preference.State;
+                return NormalizeState(state);
             }
         }
 
+        // No explicit per-GPU state override (or the entry only records the
+        // unreliable flag): inherit the effective global preference.
         return GetState(metric);
     }
 
@@ -478,9 +503,13 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
                 _gpuMetricPreferences[gpuKey] = overrides;
             }
 
+            // A null state means "inherit the global preference": changing the
+            // reliability flag must never enable (or disable) a metric on its
+            // own, and must not pin the state so that later global changes are
+            // shadowed for this GPU.
             overrides[metric] = new MonitoringMetricPreference
             {
-                State = overrides.TryGetValue(metric, out var existing) ? existing.State : MonitoringMetricState.Displayed,
+                State = overrides.TryGetValue(metric, out var existing) ? existing.State : null,
                 Unreliable = unreliable,
             };
         }
@@ -489,14 +518,15 @@ public sealed class MonitoringSettings : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// True when at least one GPU metric must be collected, meaning the shared
+    /// True when at least one GPU metric is switched on, meaning the shared
     /// GPU data source (nvidia-smi query and inventory discovery) has to keep
     /// running. A source is only stopped when no enabled metric needs it; in
-    /// Minimal mode the GPU source is suspended unconditionally.
+    /// Minimal mode the GPU source is suspended unconditionally. Legacy Hidden
+    /// states count as off and never keep a source alive on their own.
     /// </summary>
     public bool IsGpuSourceNeeded => Mode != MonitoringMode.Minimal
-        && (GpuMetrics.Any(metric => GetState(metric) != MonitoringMetricState.Disabled)
-            || GpuMetricPreferences.Values.Any(overrides => overrides.Values.Any(preference => preference.State != MonitoringMetricState.Disabled)));
+        && (GpuMetrics.Any(metric => GetState(metric) == MonitoringMetricState.Displayed)
+            || GpuMetricPreferences.Values.Any(overrides => overrides.Values.Any(preference => preference.State is MonitoringMetricState state && NormalizeState(state) == MonitoringMetricState.Displayed)));
 
     /// <summary>True when at least one telemetry-derived metric is still collected.</summary>
     public bool IsAnyTelemetryCollecting => Mode != MonitoringMode.Minimal && TelemetryMetrics.Any(IsCollecting);
