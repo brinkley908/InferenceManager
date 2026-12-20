@@ -58,6 +58,9 @@
 						<Button Content="Save current settings as protected baseline" Command="{Binding CreateProtectedBaselineCommand}"
 								Margin="0,0,12,8"
 								ToolTip.Tip="Saves the current configuration as the protected verified-baseline profile. Available only while no baseline exists." />
+						<Button Content="Compare…" Command="{Binding CompareConfigurationsCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Opens the read-only comparison dialog: compare any saved profile or the current working configuration. Never applies a profile or changes any setting." />
 					</WrapPanel>
 				</StackPanel>
 			</Border>

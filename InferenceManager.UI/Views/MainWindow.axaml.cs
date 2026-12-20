@@ -12,6 +12,12 @@ public partial class MainWindow : Window
     /// <summary>The configuration view model whose profile handlers are currently wired.</summary>
     private ConfigurationViewModel? _wiredConfiguration;
 
+    /// <summary>The profile view model whose comparison request is currently wired.</summary>
+    private ProfilesViewModel? _wiredProfiles;
+
+    /// <summary>The open "Manage profiles" window, if any, so the comparison dialog is owned by it.</summary>
+    private Window? _profileManagementDialog;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -45,7 +51,13 @@ public partial class MainWindow : Window
             previous.ManageProfilesRequested -= OnManageProfilesRequested;
         }
 
+        if (_wiredProfiles is { } previousProfiles)
+        {
+            previousProfiles.CompareRequested -= OnCompareRequested;
+        }
+
         _wiredConfiguration = null;
+        _wiredProfiles = null;
         _profileManagement = null;
         WireProfileHandlers();
     }
@@ -104,6 +116,11 @@ public partial class MainWindow : Window
         };
 
         configuration.ManageProfilesRequested += OnManageProfilesRequested;
+
+        // The comparison request is wired exactly once per profile view model,
+        // so opening the comparison dialog repeatedly never duplicates handlers.
+        profiles.CompareRequested += OnCompareRequested;
+        _wiredProfiles = profiles;
     }
 
     /// <summary>
@@ -127,7 +144,36 @@ public partial class MainWindow : Window
             Content = new ProfilesView { DataContext = _profileManagement },
         };
 
+        // Track the dialog so the comparison window is owned by it while open
+        // and focus returns to it when the comparison closes.
+        _profileManagementDialog = dialog;
         await dialog.ShowDialog(this);
+        _profileManagementDialog = null;
+    }
+
+    /// <summary>
+    /// Opens the read-only "Compare configurations" dialog, owned by the
+    /// Manage profiles window while it is open (otherwise by the main
+    /// window). The dialog is rebuilt on every opening, so no event
+    /// subscription or comparison state ever survives a close, and focus
+    /// returns to the Manage profiles window when it closes.
+    /// </summary>
+    private async void OnCompareRequested()
+    {
+        if (_profileManagement is null)
+        {
+            return;
+        }
+
+        var owner = _profileManagementDialog ?? this;
+        var dialog = new ConfigurationComparisonWindow(_profileManagement);
+        await dialog.ShowDialog(owner);
+
+        if (_profileManagementDialog is { } manageDialog)
+        {
+            // Return focus to the Manage profiles window that owns the request.
+            manageDialog.Activate();
+        }
     }
 
     /// <summary>

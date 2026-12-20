@@ -40,6 +40,30 @@ public sealed partial class ProfilesViewModel : ViewModelBase
     public ObservableCollection<ConfigurationProfile> Profiles { get; } = [];
 
     /// <summary>
+    /// The shared live configuration used as the "Current settings" comparison
+    /// source. The comparison dialog reads it live on every refresh, so unsaved
+    /// changes are always reflected without this view model ever being written.
+    /// </summary>
+    public InferenceServerSettings LiveSettings => _services.Settings;
+
+    /// <summary>
+    /// Raised when the user requests the read-only configuration comparison
+    /// dialog from the Manage Profiles dialog. The application window owns the
+    /// dialog; profile management never opens or configures it itself.
+    /// </summary>
+    public event Action? CompareRequested;
+
+    /// <summary>
+    /// Requests the read-only "Compare configurations" dialog. Available only
+    /// while at least one saved profile exists; never mutates profiles or
+    /// settings and never touches the inference lifecycle.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCompareConfigurations))]
+    private void CompareConfigurations() => CompareRequested?.Invoke();
+
+    private bool CanCompareConfigurations() => Profiles.Count > 0;
+
+    /// <summary>
     /// Asks the user to explicitly confirm a destructive profile deletion.
     /// The default refuses deletion; the application wires a modal confirmation
     /// dialog so a deletion can never happen without explicit confirmation.
@@ -382,6 +406,7 @@ public sealed partial class ProfilesViewModel : ViewModelBase
             : Profiles.FirstOrDefault(profile => profile.Id == selectProfileId);
         HasProtectedBaseline = _profiles.Any(profile => profile.IsProtectedBaseline);
         HasNoProfiles = _profiles.Count == 0;
+        CompareConfigurationsCommand.NotifyCanExecuteChanged();
         if (_profiles.Count == 0)
         {
             // The saved-profiles panel shows the empty-list message itself;
