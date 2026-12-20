@@ -1,0 +1,9 @@
+# Atlas independent review — 9e.1a, 20 December 2026
+
+Recommend committing 9e.1 and 9e.1a together. Richard retains acceptance and commit approval. Windows main at 478b474. Two untracked exchange and test files plus the existing PROJECT_STATUS.md edit. No staging, publication, deployment, UI or inference actions.
+
+Local agent ETA 5–10m, estimated 14:54–15:54 UTC (~60m including one Unicode diagnosis cycle). Cumulative reported implementation wall time ~21h16m. Independent verification separate, 15:57:09–15:58:03 UTC including review and probes. No build or test retries. Release build 0 warnings/errors, 469 passed, 0 failed/skipped. Build and test commands together ~8.6s. Git status and source hashes unchanged across run. Checked whitespace on tracked and untracked files.
+
+Synthetic in-memory export of a protected profile omitted the generated credential, returned a fresh ordinary candidate and compared with zero differences. Controlled rejections without candidates for 28 individually removed fields, empty Configuration, eight invalid metric/GPU combinations and four lone surrogate escapes in values and keys. Valid international text and paired escapes succeeded. Numeric key 6 retained GpuFan reliability with inherited state.
+
+Separate boundary case. Injecting an actual unpaired UTF-16 code unit into a .NET string in memory throws ArgumentException during JSON transcoding. This differs from the tested JSON escape. Strict UTF-8 decoding rejected the corresponding invalid byte sequence before parsing. Require strict UTF-8 decoding with controlled file errors and size limit in 9e.2. Add a direct invalid-string regression and scoped handling if supporting arbitrary in-memory strings. Never overwrite an unreadable store after Load returns an empty fallback. No Linux runtime verification for this Core increment.
