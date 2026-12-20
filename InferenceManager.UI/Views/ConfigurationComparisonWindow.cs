@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using InferenceManager.Core;
 using InferenceManager.UI.ViewModels;
 
@@ -19,17 +20,46 @@ namespace InferenceManager.UI.Views;
 /// </summary>
 internal sealed class ConfigurationComparisonWindow : Window
 {
-    /// <summary>Restrained accent used to highlight differing values, matching Styles.axaml.</summary>
-    private static readonly IBrush DifferenceBrush = new SolidColorBrush(Color.Parse("#FF2E6FDB"));
+    /// <summary>
+    /// Light, high-contrast accent used to highlight differing values against
+    /// the dark application background, derived from the theme accent in
+    /// Styles.axaml. Differences are signalled by colour *and* semibold weight
+    /// *and* a subtle row background, never by colour alone.
+    /// </summary>
+    private static readonly IBrush DifferenceBrush = new SolidColorBrush(Color.Parse("#FF8FB8FF"));
 
-    private readonly ComboBox _leftSelector = new() { MinWidth = 200 };
-    private readonly ComboBox _rightSelector = new() { MinWidth = 200 };
+    /// <summary>Very subtle row wash behind differing values.</summary>
+    private static readonly IBrush DifferenceRowBackground = new SolidColorBrush(Color.FromArgb(0x1F, 0x8F, 0xB8, 0xFF));
+
+    private readonly ComboBox _leftSelector = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ComboBox _rightSelector = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CheckBox _differencesOnly = new() { Content = "Show differences only", IsChecked = true };
     private readonly StackPanel _rowsPanel = new() { Spacing = 2 };
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap };
 
+    /// <summary>Pinned column heading showing the selected left configuration.</summary>
+    private readonly TextBlock _leftColumnHeader = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 12, 0) };
+
+    /// <summary>Pinned column heading showing the selected right configuration.</summary>
+    private readonly TextBlock _rightColumnHeader = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 12, 0) };
+
+    /// <summary>Pinned heading row kept aligned with the scrollable rows below.</summary>
+    private readonly Grid _columnHeader;
+
+    private readonly ScrollViewer _scroll;
+
+    /// <summary>
+    /// Snapshot of the most recently discovered hardware inventory, captured
+    /// once when the dialog opens. Reading it never triggers a discovery, query
+    /// or poll; per-GPU rows fall back to their raw stable identity when no
+    /// inventory is cached yet.
+    /// </summary>
+    private readonly HostInventory? _inventory;
+
     public ConfigurationComparisonWindow(ProfilesViewModel profiles)
     {
+        _inventory = profiles.CachedHardwareInventory;
+
         Title = "Compare configurations";
         Width = 820;
         Height = 640;
@@ -71,25 +101,61 @@ internal sealed class ConfigurationComparisonWindow : Window
         footer.Children.Add(closeButton);
         footer.Children.Add(_summary);
 
-        var root = new DockPanel { Margin = new Thickness(16) };
-        DockPanel.SetDock(selectorGrid, Dock.Top);
-        root.Children.Add(selectorGrid);
-        DockPanel.SetDock(_differencesOnly, Dock.Top);
-        root.Children.Add(_differencesOnly);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
+        // Pinned column heading row: names both selected configurations
+        // instead of generic "left/right value" headings and stays visible
+        // while the comparison rows scroll beneath it. Its right margin
+        // tracks the vertical scrollbar width so headings remain aligned
+        // with the value columns below.
+        _columnHeader = Columns();
+        _columnHeader.Margin = new Thickness(0, 4, 0, 4);
+        _columnHeader.Children.Add(AtColumn(HeaderCell("Setting"), 0));
+        _columnHeader.Children.Add(AtColumn(_leftColumnHeader, 1));
+        _columnHeader.Children.Add(AtColumn(_rightColumnHeader, 2));
 
-        var scroll = new ScrollViewer
+        _scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = _rowsPanel,
         };
-        root.Children.Add(scroll);
+        _scroll.GetObservable(ScrollViewer.ViewportProperty).Subscribe(new ViewportObserver(this));
+
+        var root = new DockPanel { Margin = new Thickness(16) };
+        DockPanel.SetDock(selectorGrid, Dock.Top);
+        root.Children.Add(selectorGrid);
+        DockPanel.SetDock(_differencesOnly, Dock.Top);
+        root.Children.Add(_differencesOnly);
+        DockPanel.SetDock(_columnHeader, Dock.Top);
+        root.Children.Add(_columnHeader);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+        root.Children.Add(_scroll);
 
         Content = root;
 
+        // One-shot safety net in case the viewport change does not fire while
+        // the dialog is opening (for example when no scrollbar is needed yet).
+        Opened += (_, _) => Dispatcher.UIThread.Post(SyncHeaderAlignment);
+
         Refresh();
+    }
+
+    /// <summary>
+    /// Keeps the pinned heading row aligned with the scrollable rows by
+    /// reserving the vertical scrollbar width on the heading's right margin.
+    /// </summary>
+    private void SyncHeaderAlignment()
+    {
+        if (_scroll.Viewport.Width <= 0)
+        {
+            return;
+        }
+
+        var reserved = Math.Max(0, _scroll.Bounds.Width - _scroll.Viewport.Width);
+        if (Math.Abs(_columnHeader.Margin.Right - reserved) > 0.5)
+        {
+            _columnHeader.Margin = new Thickness(0, 4, reserved, 4);
+        }
     }
 
     private static StackPanel LabeledSelector(string label, Control selector)
@@ -109,6 +175,13 @@ internal sealed class ConfigurationComparisonWindow : Window
     {
         var left = (_leftSelector.SelectedItem as ConfigurationComparisonDisplay.ConfigurationComparisonSource)?.Settings;
         var right = (_rightSelector.SelectedItem as ConfigurationComparisonDisplay.ConfigurationComparisonSource)?.Settings;
+
+        // Column headings always name the selected configurations and refresh
+        // immediately when either selection changes.
+        _leftColumnHeader.Text = (_leftSelector.SelectedItem as ConfigurationComparisonDisplay.ConfigurationComparisonSource)?.Label
+            ?? ConfigurationComparisonDisplay.UnsetValueLabel;
+        _rightColumnHeader.Text = (_rightSelector.SelectedItem as ConfigurationComparisonDisplay.ConfigurationComparisonSource)?.Label
+            ?? ConfigurationComparisonDisplay.UnsetValueLabel;
 
         var result = ConfigurationComparer.Compare(left, right);
         var groups = ConfigurationComparisonDisplay.Filter(result.Groups, _differencesOnly.IsChecked == true);
@@ -135,8 +208,6 @@ internal sealed class ConfigurationComparisonWindow : Window
                 ? "1 difference"
                 : $"{result.TotalDifferences:N0} differences";
 
-        _rowsPanel.Children.Add(ColumnHeader());
-
         foreach (var group in groups)
         {
             _rowsPanel.Children.Add(new TextBlock
@@ -160,37 +231,48 @@ internal sealed class ConfigurationComparisonWindow : Window
         return child;
     }
 
-    private static Grid ColumnHeader()
-    {
-        var grid = Columns();
-        grid.Children.Add(AtColumn(HeaderCell("Setting"), 0));
-        grid.Children.Add(AtColumn(HeaderCell("Left value"), 1));
-        grid.Children.Add(AtColumn(HeaderCell("Right value"), 2));
-        return grid;
-    }
-
     private static TextBlock HeaderCell(string text) => new()
     {
         Text = text,
-        Classes = { "muted" },
+        FontWeight = FontWeight.SemiBold,
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 0, 12, 0),
     };
 
-    private static Grid RowGrid(ConfigurationComparisonRow row)
+    private Grid RowGrid(ConfigurationComparisonRow row)
     {
         var grid = Columns();
-        grid.Children.Add(AtColumn(new TextBlock { Text = row.Setting, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 12, 4) }, 0));
-        grid.Children.Add(AtColumn(ValueCell(row.LeftValue, row.IsDifferent), 1));
-        grid.Children.Add(AtColumn(ValueCell(row.RightValue, row.IsDifferent), 2));
+
+        // Differences are signalled by colour *and* semibold weight *and* a
+        // subtle row background — never by colour alone.
+        if (row.IsDifferent)
+        {
+            grid.Background = DifferenceRowBackground;
+        }
+
+        var settingText = ConfigurationComparisonDisplay.ResolveGpuSettingLabel(row.Setting, _inventory);
+        var settingCell = new TextBlock { Text = settingText, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 12, 4) };
+
+        // When a friendly GPU name replaces the raw stable identity in the
+        // label, keep the full stable identifier available as a tooltip.
+        if (settingText != row.Setting)
+        {
+            ToolTip.SetTip(settingCell, row.Setting);
+        }
+
+        grid.Children.Add(AtColumn(settingCell, 0));
+
+        var format = ConfigurationComparisonDisplay.FormatForSetting(row.Setting);
+        grid.Children.Add(AtColumn(ValueCell(row.LeftValue, row.IsDifferent, format), 1));
+        grid.Children.Add(AtColumn(ValueCell(row.RightValue, row.IsDifferent, format), 2));
         return grid;
     }
 
-    private static TextBlock ValueCell(object? value, bool isDifferent)
+    private static TextBlock ValueCell(object? value, bool isDifferent, ConfigurationComparisonDisplay.ComparisonValueFormat format)
     {
         var cell = new TextBlock
         {
-            Text = ConfigurationComparisonDisplay.FormatValue(value),
+            Text = ConfigurationComparisonDisplay.FormatValue(value, format),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 12, 4),
         };
@@ -209,9 +291,28 @@ internal sealed class ConfigurationComparisonWindow : Window
     private static Grid Columns()
     {
         var grid = new Grid { Margin = new Thickness(0) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.2, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.7, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.7, GridUnitType.Star) });
         return grid;
+    }
+
+    /// <summary>
+    /// Minimal observer that re-syncs the pinned heading row's alignment
+    /// whenever the scroll viewport changes (for example when the vertical
+    /// scrollbar appears). Written by hand to avoid adding a reactive
+    /// dependency to the UI project.
+    /// </summary>
+    private sealed class ViewportObserver : IObserver<Size>
+    {
+        private readonly ConfigurationComparisonWindow _owner;
+
+        public ViewportObserver(ConfigurationComparisonWindow owner) => _owner = owner;
+
+        public void OnCompleted() { }
+
+        public void OnError(Exception error) { }
+
+        public void OnNext(Size value) => _owner.SyncHeaderAlignment();
     }
 }

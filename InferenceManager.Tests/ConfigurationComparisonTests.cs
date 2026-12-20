@@ -616,4 +616,307 @@ public sealed class ConfigurationComparisonTests
         var noBaseline = ConfigurationComparisonDisplay.BuildSources([profiles[0]], live);
         Assert.Equal(0, ConfigurationComparisonDisplay.SelectInitialLeftIndex(noBaseline, null));
     }
+
+    // ------------------------------------------------------------------
+    // Task 9d.2 presentation refinements: numeric formatting, directory
+    // lists, selector labels, friendly GPU identification and preservation
+    // of the underlying comparison results.
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void ApiPortRendersWithoutThousandsSeparators()
+    {
+        // The API port setting uses grouping-free rendering...
+        Assert.Equal(ConfigurationComparisonDisplay.ComparisonValueFormat.PortNoGrouping,
+            ConfigurationComparisonDisplay.FormatForSetting(ConfigurationComparer.ApiPortSettingLabel));
+        Assert.Equal("1234", ConfigurationComparisonDisplay.FormatValue(1234, ConfigurationComparisonDisplay.ComparisonValueFormat.PortNoGrouping));
+        Assert.Equal("60000", ConfigurationComparisonDisplay.FormatValue(60000, ConfigurationComparisonDisplay.ComparisonValueFormat.PortNoGrouping));
+
+        // ...while quantities such as token counts and intervals keep
+        // readable thousands separators under the default rendering.
+        Assert.Equal("98,304", ConfigurationComparisonDisplay.FormatValue(98304));
+        Assert.Equal("65,536", ConfigurationComparisonDisplay.FormatValue(65536));
+        Assert.Equal("2,000", ConfigurationComparisonDisplay.FormatValue(2000));
+        Assert.Equal("60,000", ConfigurationComparisonDisplay.FormatValue(60000));
+    }
+
+    [Fact]
+    public void DirectorySettingsRenderOneEntryPerLinePreservingOrder()
+    {
+        Assert.Equal(ConfigurationComparisonDisplay.ComparisonValueFormat.OnePerLine,
+            ConfigurationComparisonDisplay.FormatForSetting(ConfigurationComparer.BackendLibraryDirectoriesSettingLabel));
+        Assert.Equal(ConfigurationComparisonDisplay.ComparisonValueFormat.OnePerLine,
+            ConfigurationComparisonDisplay.FormatForSetting(ConfigurationComparer.ModelSearchDirectoriesSettingLabel));
+
+        // Unrelated settings keep the default rendering.
+        Assert.Equal(ConfigurationComparisonDisplay.ComparisonValueFormat.Auto,
+            ConfigurationComparisonDisplay.FormatForSetting("Context length (tokens)"));
+
+        // Directory lists render one entry per line in their original order;
+        // the typed value itself is never reordered or mutated.
+        var directories = new List<string> { "/opt/llama.cpp", "/usr/lib/cuda", "/srv/models" };
+        var formatted = ConfigurationComparisonDisplay.FormatValue(
+            directories, ConfigurationComparisonDisplay.ComparisonValueFormat.OnePerLine);
+        Assert.Equal(string.Join(Environment.NewLine, directories), formatted);
+
+        // The default rendering still comma-joins collections.
+        Assert.Equal("a, b, c", ConfigurationComparisonDisplay.FormatValue(new List<string> { "a", "b", "c" }));
+    }
+
+    [Fact]
+    public void SavedProfileSourceLabelsAreDistinctFromLiveSource()
+    {
+        var live = CreateSettings();
+
+        // Deliberately name a saved profile exactly like the live source.
+        var namesake = ConfigurationProfileOperations.CreateProfile(
+            ConfigurationComparisonDisplay.CurrentSettingsLabel, live);
+        var other = ConfigurationProfileOperations.CreateProfile("Verified baseline", live);
+        var sources = ConfigurationComparisonDisplay.BuildSources([namesake, other], live);
+
+        // The live source keeps the live label; every saved profile is
+        // visibly prefixed so it can never be mistaken for the live
+        // configuration.
+        Assert.Equal(ConfigurationComparisonDisplay.CurrentSettingsLabel, sources[0].Label);
+        Assert.Equal(ConfigurationComparisonDisplay.ProfileLabelPrefix + ConfigurationComparisonDisplay.CurrentSettingsLabel, sources[1].Label);
+        Assert.Equal(ConfigurationComparisonDisplay.ProfileLabelPrefix + "Verified baseline", sources[2].Label);
+
+        // Identity-based selection is unaffected by the labels.
+        Assert.True(sources[0].IsCurrentSettings);
+        Assert.False(sources[1].IsCurrentSettings);
+        Assert.False(sources[2].IsCurrentSettings);
+    }
+
+    [Fact]
+    public void FriendlyGpuNamesReplaceStableKeysWithFallbacks()
+    {
+        var inventory = new HostInventory
+        {
+            Gpus =
+            [
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-aaa", DeviceId = "0000:01:00.0" },
+            ],
+        };
+
+        var known = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-aaa", "GPU temperature");
+
+        // The friendly name replaces only the stable identity portion; the
+        // metric label is always retained.
+        Assert.Equal("NVIDIA GeForce RTX 4070 — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(known, inventory));
+
+        // Fallbacks preserve the raw stable identity — a device identity is
+        // never invented and a preference is never attributed to the wrong GPU.
+        Assert.Equal(known, ConfigurationComparisonDisplay.ResolveGpuSettingLabel(known, null));
+        Assert.Equal(known, ConfigurationComparisonDisplay.ResolveGpuSettingLabel(known, HostInventory.Empty));
+
+        var unnamed = new HostInventory
+        {
+            Gpus = [new GpuInventoryInfo { Index = 0, Name = null, Uuid = "GPU-uuid-aaa" }],
+        };
+        Assert.Equal(known, ConfigurationComparisonDisplay.ResolveGpuSettingLabel(known, unnamed));
+
+        // A key that is not present in the inventory keeps its raw label.
+        var unknown = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-unknown", "GPU temperature");
+        Assert.Equal(unknown, ConfigurationComparisonDisplay.ResolveGpuSettingLabel(unknown, inventory));
+
+        // Non-GPU settings are never touched.
+        Assert.Equal("Context length (tokens)",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel("Context length (tokens)", inventory));
+
+        // Round-trip: the friendly label contract stays parseable at the key level.
+        Assert.True(ConfigurationComparer.TryParseGpuRowSetting(known, out var gpuKey, out _));
+        Assert.Equal("GPU-uuid-aaa", gpuKey);
+    }
+
+    [Fact]
+    public void IdenticalGpuModelsAreDisambiguatedByDeviceIdentifier()
+    {
+        var inventory = new HostInventory
+        {
+            Gpus =
+            [
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-aaa", DeviceId = "0000:01:00.0" },
+                new GpuInventoryInfo { Index = 1, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-bbb", DeviceId = "0000:02:00.0" },
+            ],
+        };
+
+        var first = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-aaa", "GPU temperature");
+        var second = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-bbb", "GPU temperature");
+
+        // Identical models are disambiguated with the device identifier so two
+        // physically separate cards never look like the same preference target.
+        // Disambiguation is added to the identity portion only; the metric
+        // label is retained in every case.
+        Assert.Equal("NVIDIA GeForce RTX 4070 (0000:01:00.0) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(first, inventory));
+        Assert.Equal("NVIDIA GeForce RTX 4070 (0000:02:00.0) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(second, inventory));
+
+        // A single card of a model needs no discriminator.
+        var single = new HostInventory
+        {
+            Gpus = [new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-aaa", DeviceId = "0000:01:00.0" }],
+        };
+        Assert.Equal("NVIDIA GeForce RTX 4070 — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(first, single));
+    }
+
+    [Fact]
+    public void DifferentMetricsOnTheSameGpuRemainDistinguishable()
+    {
+        var inventory = new HostInventory
+        {
+            Gpus = [new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 3070", Uuid = "GPU-uuid-ccc", DeviceId = "0000:01:00.0" }],
+        };
+
+        var temperature = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-ccc", "GPU temperature");
+        var fan = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-ccc", "GPU fan");
+        var utilisation = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-ccc", "GPU utilisation");
+
+        // Every metric on the same GPU produces its own distinguishable
+        // label; the metric name is never dropped.
+        Assert.Equal("NVIDIA GeForce RTX 3070 — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(temperature, inventory));
+        Assert.Equal("NVIDIA GeForce RTX 3070 — GPU fan",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(fan, inventory));
+        Assert.Equal("NVIDIA GeForce RTX 3070 — GPU utilisation",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(utilisation, inventory));
+
+        Assert.NotEqual(
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(temperature, inventory),
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(fan, inventory));
+    }
+
+    [Fact]
+    public void IndexOnlyIdentitiesAreDisambiguatedAndKeepTheMetricName()
+    {
+        // Two identical GPU models with no UUID and no PCI device id: the
+        // only available identity is the enumeration index, which is still
+        // unique and therefore used as the discriminator.
+        var inventory = new HostInventory
+        {
+            Gpus =
+            [
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070" },
+                new GpuInventoryInfo { Index = 1, Name = "NVIDIA GeForce RTX 4070" },
+            ],
+        };
+
+        var key0 = MonitoringSettings.StableKey(uuid: null, deviceId: null, index: 0);
+        var key1 = MonitoringSettings.StableKey(uuid: null, deviceId: null, index: 1);
+        Assert.Equal("index:0", key0);
+        Assert.Equal("index:1", key1);
+
+        // Each device stays distinguishable and the metric name is retained.
+        Assert.Equal("NVIDIA GeForce RTX 4070 (index:0) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(
+                ConfigurationComparer.BuildGpuRowSetting(key0, "GPU temperature"), inventory));
+        Assert.Equal("NVIDIA GeForce RTX 4070 (index:1) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(
+                ConfigurationComparer.BuildGpuRowSetting(key1, "GPU temperature"), inventory));
+    }
+
+    [Fact]
+    public void DuplicatePciAddressDisambiguatesByUniqueUuid()
+    {
+        // Two identical GPU models sharing the same PCI bus address (e.g. an
+        // inconsistent synthetic inventory): the shared address is not unique,
+        // so the unique UUID discriminates each device. The metric name is
+        // retained in every case.
+        var inventory = new HostInventory
+        {
+            Gpus =
+            [
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-aaa", DeviceId = "0000:01:00.0" },
+                new GpuInventoryInfo { Index = 1, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-bbb", DeviceId = "0000:01:00.0" },
+            ],
+        };
+
+        var first = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-aaa", "GPU temperature");
+        var second = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-bbb", "GPU temperature");
+
+        Assert.Equal("NVIDIA GeForce RTX 4070 (GPU-uuid-aaa) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(first, inventory));
+        Assert.Equal("NVIDIA GeForce RTX 4070 (GPU-uuid-bbb) — GPU temperature",
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(second, inventory));
+        Assert.NotEqual(
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(first, inventory),
+            ConfigurationComparisonDisplay.ResolveGpuSettingLabel(second, inventory));
+    }
+
+    [Fact]
+    public void AmbiguousStableIdentityRetainsRawLabel()
+    {
+        // Multiple inventory entries share the same stable identity (same UUID,
+        // no PCI addresses, same index). The intended physical GPU can never
+        // be determined, so the original raw comparison label is retained.
+        var inventory = new HostInventory
+        {
+            Gpus =
+            [
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-dup" },
+                new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-dup" },
+            ],
+        };
+
+        var row = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-dup", "GPU temperature");
+        Assert.Equal(row, ConfigurationComparisonDisplay.ResolveGpuSettingLabel(row, inventory));
+    }
+
+    [Fact]
+    public void ReversedAmbiguousInventoryOrderProducesTheSameSafeFallback()
+    {
+        // Reversing the ambiguous inventory order must not change the safe
+        // fallback: no entry is ever preferred over another by position.
+        var first = new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-dup" };
+        var second = new GpuInventoryInfo { Index = 0, Name = "NVIDIA GeForce RTX 4070", Uuid = "GPU-uuid-dup" };
+
+        var forward = new HostInventory { Gpus = [first, second] };
+        var reversed = new HostInventory { Gpus = [second, first] };
+
+        var row = ConfigurationComparer.BuildGpuRowSetting("GPU-uuid-dup", "GPU temperature");
+        var forwardLabel = ConfigurationComparisonDisplay.ResolveGpuSettingLabel(row, forward);
+        var reversedLabel = ConfigurationComparisonDisplay.ResolveGpuSettingLabel(row, reversed);
+
+        Assert.Equal(row, forwardLabel);
+        Assert.Equal(row, reversedLabel);
+        Assert.Equal(forwardLabel, reversedLabel);
+    }
+
+    [Fact]
+    public void PresentationChangesPreserveComparisonResults()
+    {
+        var left = CreateSettings();
+        var right = CreateSettings();
+        right.ApiPort = 8080;
+        right.ContextSize = 4096;
+        right.BackendLibraryDirectories = ["/usr/lib/cuda", "/opt/extra"];
+
+        var result = ConfigurationComparer.Compare(left, right);
+        Assert.True(result.IsComplete);
+
+        // The typed comparison semantics are unchanged: exactly the modified
+        // settings differ, matched by their stable setting labels.
+        var differing = Rows(result).Where(row => row.IsDifferent).Select(row => row.Setting).ToList();
+        Assert.Contains(ConfigurationComparer.ApiPortSettingLabel, differing);
+        Assert.Contains("Context length (tokens)", differing);
+        Assert.Contains(ConfigurationComparer.BackendLibraryDirectoriesSettingLabel, differing);
+        Assert.Equal(differing.Count, result.TotalDifferences);
+
+        // Formatting changes only affect rendering, never the results: the
+        // port row renders without separators while the token count keeps them.
+        var portRow = Rows(result).Single(row => row.Setting == ConfigurationComparer.ApiPortSettingLabel);
+        Assert.Equal("1,234", ConfigurationComparisonDisplay.FormatValue(portRow.LeftValue)); // default rendering
+        Assert.Equal("1234", ConfigurationComparisonDisplay.FormatValue(portRow.LeftValue, ConfigurationComparisonDisplay.ComparisonValueFormat.PortNoGrouping));
+
+        // Differences-only filtering is unaffected by presentation changes.
+        var filtered = ConfigurationComparisonDisplay.Filter(result.Groups, differencesOnly: true);
+        Assert.Equal(differing.Count, filtered.SelectMany(group => group.Rows).Count());
+        Assert.All(filtered.SelectMany(group => group.Rows), row => Assert.True(row.IsDifferent));
+
+        // Credential exclusion still holds under the new formatting path.
+        Assert.DoesNotContain(Credential, Rows(result).SelectMany(row => new[] { row.LeftValue, row.RightValue })
+            .Select(value => ConfigurationComparisonDisplay.FormatValue(value, ConfigurationComparisonDisplay.ComparisonValueFormat.Auto)));
+    }
 }

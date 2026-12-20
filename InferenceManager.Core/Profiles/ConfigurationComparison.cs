@@ -109,6 +109,67 @@ public static class ConfigurationComparer
     /// </summary>
     public const string InvalidMonitoringMessage = "Configuration contains invalid monitoring preference entries.";
 
+    /// <summary>
+    /// Setting label of the API port row. Shared as a constant so the
+    /// presentation layer can apply port-specific formatting (no thousands
+    /// separators) without duplicating the literal.
+    /// </summary>
+    public const string ApiPortSettingLabel = "API port";
+
+    /// <summary>
+    /// Setting label of the backend library directories row. Shared as a
+    /// constant so the presentation layer can render directory lists one
+    /// entry per line without duplicating the literal.
+    /// </summary>
+    public const string BackendLibraryDirectoriesSettingLabel = "Backend library directories";
+
+    /// <summary>
+    /// Setting label of the model search directories row. Shared as a constant
+    /// so the presentation layer can render directory lists one entry per line
+    /// without duplicating the literal.
+    /// </summary>
+    public const string ModelSearchDirectoriesSettingLabel = "Model search directories";
+
+    private const string GpuRowPrefix = "GPU ";
+    private const string GpuRowSeparator = " — ";
+
+    /// <summary>
+    /// Builds the setting label of a per-GPU monitoring row. The label always
+    /// starts with the raw stable GPU identity key followed by the separator
+    /// and the metric label, so the presentation layer can swap in a friendly
+    /// GPU name while keeping the stable key available (for example as a
+    /// tooltip).
+    /// </summary>
+    public static string BuildGpuRowSetting(string gpuKey, string metricLabel) =>
+        GpuRowPrefix + gpuKey + GpuRowSeparator + metricLabel;
+
+    /// <summary>
+    /// Parses a per-GPU row setting label back into its stable GPU identity
+    /// key and metric label. Returns false for any other setting label; the
+    /// out values are then empty. Parsing never guesses an identity.
+    /// </summary>
+    public static bool TryParseGpuRowSetting(string setting, out string gpuKey, out string metricLabel)
+    {
+        gpuKey = string.Empty;
+        metricLabel = string.Empty;
+        if (string.IsNullOrEmpty(setting) || !setting.StartsWith(GpuRowPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var rest = setting.Substring(GpuRowPrefix.Length);
+        var separatorIndex = rest.IndexOf(GpuRowSeparator, StringComparison.Ordinal);
+        if (separatorIndex <= 0)
+        {
+            // No separator, or an empty identity key: not a per-GPU row label.
+            return false;
+        }
+
+        gpuKey = rest.Substring(0, separatorIndex);
+        metricLabel = rest.Substring(separatorIndex + GpuRowSeparator.Length);
+        return true;
+    }
+
     private static readonly IReadOnlyDictionary<MonitoringMetric, string> MetricLabels =
         new Dictionary<MonitoringMetric, string>
         {
@@ -152,8 +213,8 @@ public static class ConfigurationComparer
                 Rows =
                 [
                     Row("llama-server executable", left.LlamaServerPath, right.LlamaServerPath),
-                    Row("Backend library directories", left.BackendLibraryDirectories, right.BackendLibraryDirectories),
-                    Row("Model search directories", left.ModelSearchDirectories, right.ModelSearchDirectories),
+                    Row(BackendLibraryDirectoriesSettingLabel, left.BackendLibraryDirectories, right.BackendLibraryDirectories),
+                    Row(ModelSearchDirectoriesSettingLabel, left.ModelSearchDirectories, right.ModelSearchDirectories),
                     Row("Selected model path", left.SelectedModelPath, right.SelectedModelPath),
                     Row("Simulation mode (mock model catalogue)", left.UseMockModels, right.UseMockModels),
                 ],
@@ -164,7 +225,7 @@ public static class ConfigurationComparer
                 Rows =
                 [
                     Row("API host", left.ApiHost, right.ApiHost),
-                    Row("API port", left.ApiPort, right.ApiPort),
+                    Row(ApiPortSettingLabel, left.ApiPort, right.ApiPort),
                 ],
             },
             new()
@@ -282,7 +343,7 @@ public static class ConfigurationComparer
         {
             foreach (var metric in MonitoringSettings.GpuMetrics)
             {
-                rows.Add(Row($"GPU {gpuKey} — {MetricLabel(metric)}", EffectiveGpu(leftMonitoring, gpuKey, metric), EffectiveGpu(rightMonitoring, gpuKey, metric)));
+                rows.Add(Row(BuildGpuRowSetting(gpuKey, MetricLabel(metric)), EffectiveGpu(leftMonitoring, gpuKey, metric), EffectiveGpu(rightMonitoring, gpuKey, metric)));
             }
         }
 

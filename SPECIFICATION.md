@@ -595,7 +595,7 @@ All significant supported backend settings should eventually be configurable.
 
 - Automatic fitting.
 - Manual GPU layer count.
-- Selected GPUs.
+- Select GPUs from a detected device list in the style of LM Studio. Show each GPU's name, VRAM capacity, backend and device ID, with an independent On/Off switch. Allow drag-to-reorder priority and provide an allocation strategy selector where supported. Explain how the selected backend uses device order.
 - Main GPU.
 - Layer splitting.
 - Tensor splitting where supported.
@@ -610,8 +610,7 @@ All significant supported backend settings should eventually be configurable.
 - Per-slot context capacity.
 - Parallel request slots.
 - Unified KV cache.
-- K cache quantisation.
-- V cache quantisation.
+- Separate K and V cache quantisation dropdowns offering the selected backend's supported options. Preserve existing profile values and flag unsupported choices or combinations without silently substituting defaults.
 - KV cache offloading.
 - Context checkpoint settings.
 - Flash Attention.

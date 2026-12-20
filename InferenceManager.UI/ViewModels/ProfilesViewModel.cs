@@ -47,6 +47,14 @@ public sealed partial class ProfilesViewModel : ViewModelBase
     public InferenceServerSettings LiveSettings => _services.Settings;
 
     /// <summary>
+    /// The most recently discovered host hardware inventory, or null before
+    /// the first successful discovery. The read-only comparison dialog uses
+    /// this cache to show friendly GPU names; reading it never triggers a new
+    /// hardware discovery, query or poll.
+    /// </summary>
+    public HostInventory? CachedHardwareInventory => _services.HardwareMonitor?.Latest?.Inventory;
+
+    /// <summary>
     /// Raised when the user requests the read-only configuration comparison
     /// dialog from the Manage Profiles dialog. The application window owns the
     /// dialog; profile management never opens or configures it itself.
