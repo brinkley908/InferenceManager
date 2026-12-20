@@ -4,9 +4,9 @@
 
 ## Next step
 
-9d.2–9d.4 ready for Richard’s acceptance and commit in VS Insiders. Independent Windows Release verification passed 436/436, zero warnings/errors. Synthetic checks in both inventory orders confirmed UUID fallback for duplicate PCI addresses and raw labels for ambiguous keys. Linux visual checks passed on 9d.3, including pinned headings, filter and restored 98,304 context. Published ZIP remains 9d.3. The 9d.4 edge cases were verified on Windows only.
+9d.2–9d.4 committed on main at `478b474`, including the 9f specification updates. Windows Release verification passed 436/436. Linux visual checks covered 9d.3 (current ZIP). The 9d.4 ambiguous GPU identity fixes were verified with synthetic inventories on Windows.
 
-After commit, plan 9e credential-free profile import/export. Keep the separate 9f specification edits distinct during review.
+9e.1 and 9e.1a Core exchange and tests independently verified on Windows Release (469/469). Await combined commit by Richard including both untracked files. Next, 9e.2 import/export UI and safe storage. Bound reads and decode strict UTF-8 before import. A raw unpaired UTF-16 code unit passed directly in memory throws, while invalid JSON escapes are safely rejected. Never overwrite corrupt or unreadable profile storage after Load() returns an empty fallback.
 
 ## Remaining roadmap
 
@@ -24,3 +24,5 @@ Windows Downloads holds InferenceManager-9d-LinuxAcceptance-Report.md, Inference
 9d.2 reported ~58m wall time (09:55–10:53 UTC, ETA 8–12m), cumulative recorded wall time ~18h54m including this interval. Checkpoint delay unquantified. Independent checks excluded. See InferenceManager-ProfileComparisonPresentation-Report.md in Downloads.
 9d.3 reported ~11m (11:00–11:11 UTC, ETA 3–5m), cumulative recorded wall time ~19h05m excluding independent checks. See InferenceManager-ComparisonGpuLabels-Report.md in Downloads.
 9d.4 ~4m (11:22–11:26 UTC, ETA 3–5m), cumulative recorded wall time ~19h09m excluding independent verification (~9s) and synthetic probes. See InferenceManager-AmbiguousGpuIdentity-Report.md in Downloads.
+9e.1 ~67m (11:43–12:50 UTC), cumulative reported wall time ~20h16m excluding independent checks. See InferenceManager-ProfileExchangeFoundation-Report.md in Downloads.
+9e.1a estimated ~60m (14:54–15:54 UTC, ETA 5–10m), cumulative ~21h16m excluding independent checks. See InferenceManager-9e1a-AtlasReview-Report.md in Downloads.
