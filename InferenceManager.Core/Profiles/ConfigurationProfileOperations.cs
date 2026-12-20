@@ -18,6 +18,120 @@ public static class ConfigurationProfileOperations
     };
 
     /// <summary>
+    /// The name reserved for the protected verified-baseline profile. No
+    /// ordinary profile — including any imported one — may claim it, so the
+    /// restore point can never be shadowed or duplicated by name.
+    /// </summary>
+    public const string ProtectedBaselineName = "Verified baseline";
+
+    /// <summary>
+    /// Persists an imported profile with explicit caller confirmation. The
+    /// imported profile must carry a configuration snapshot; unreadable or
+    /// corrupt storage is refused; and after the confirmation delegate
+    /// authorises persistence the current storage is re-read and the name
+    /// revalidated against the latest contents, so profiles added or
+    /// damaged during confirmation are never lost or overwritten. The
+    /// imported profile is appended as a fresh ordinary, credential-free
+    /// profile; cancellation or any refusal produces no writes and never
+    /// applies imported settings.
+    /// </summary>
+    public static ProfileImportPersistenceResult PersistImportedProfile(
+        ConfigurationProfile imported,
+        ConfigurationProfileStore store,
+        Func<bool>? confirmPersistence)
+    {
+        ArgumentNullException.ThrowIfNull(imported);
+        ArgumentNullException.ThrowIfNull(store);
+
+        // An imported profile without a configuration snapshot is unusable;
+        // it is rejected before anything is read from or written to storage.
+        if (imported.Snapshot is null)
+        {
+            return ProfileImportPersistenceResult.Failed(
+                "The imported profile has no configuration snapshot and cannot be persisted.");
+        }
+
+        // Re-read current storage so the pre-confirmation refusal reflects reality.
+        var current = store.LoadDetailed();
+        if (current.Status == ProfileStoreLoadStatus.UnreadableOrCorrupt)
+        {
+            return ProfileImportPersistenceResult.Failed(ImportStorageCorruptMessage);
+        }
+
+        // Early name refusal when the name already conflicts before the
+        // confirmation prompt is even shown.
+        try
+        {
+            EnsureImportedProfileNameIsAcceptable(imported.Name, current.Profiles);
+        }
+        catch (ArgumentException)
+        {
+            // Fixed message only: never echo the imported name or content.
+            return ProfileImportPersistenceResult.Failed(ImportNameConflictMessage);
+        }
+
+        // Persistence happens only with explicit caller confirmation; any
+        // cancellation produces no writes at all.
+        if (confirmPersistence is null || !confirmPersistence())
+        {
+            return ProfileImportPersistenceResult.CancelledOutcome();
+        }
+
+        // Re-read storage after confirmation: the user may have added,
+        // renamed or damaged profiles while the confirmation was open. The
+        // append always targets the latest contents so nothing added during
+        // confirmation can be lost.
+        var latest = store.LoadDetailed();
+        if (latest.Status == ProfileStoreLoadStatus.UnreadableOrCorrupt)
+        {
+            return ProfileImportPersistenceResult.Failed(ImportStorageCorruptMessage);
+        }
+
+        var existing = latest.Profiles.ToList();
+
+        string name;
+        try
+        {
+            name = EnsureImportedProfileNameIsAcceptable(imported.Name, existing);
+        }
+        catch (ArgumentException)
+        {
+            // A conflicting name introduced during confirmation refuses the
+            // import safely; the fixed message never echoes imported content.
+            return ProfileImportPersistenceResult.Failed(ImportNameConflictMessage);
+        }
+
+        // The appended profile always carries a fresh ordinary identity and
+        // an independent, credential-free snapshot, even if the caller
+        // supplied an existing profile object or a credential-bearing one.
+        var appended = new ConfigurationProfile
+        {
+            Name = name,
+            CreatedUtc = DateTime.UtcNow,
+            IsProtectedBaseline = false,
+            Snapshot = CloneSnapshotWithoutCredentials(imported.Snapshot),
+        };
+
+        try
+        {
+            store.SaveAll([.. existing, appended]);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return ProfileImportPersistenceResult.Failed(
+                "The imported profile could not be saved; existing profile storage is unchanged.");
+        }
+
+        return ProfileImportPersistenceResult.Persisted();
+    }
+
+    private const string ImportStorageCorruptMessage =
+        "Profile storage is unreadable or corrupt; restore or repair it before importing a profile.";
+
+    private const string ImportNameConflictMessage =
+        "The imported profile name is reserved or duplicates an existing profile; the import was refused and storage is unchanged.";
+
+    /// <summary>
     /// Creates a new profile whose snapshot is a deep, independent copy of the
     /// supplied live settings. The snapshot never contains an API key and never
     /// shares mutable collections with the live settings.
@@ -75,6 +189,30 @@ public static class ConfigurationProfileOperations
         {
             throw new ArgumentException($"A profile named '{name}' already exists.");
         }
+    }
+
+    /// <summary>
+    /// Validates the name an imported profile would receive: it must be
+    /// non-empty, must not claim the reserved protected-baseline name and
+    /// must not duplicate an existing profile name (case-insensitive).
+    /// Imported profiles always keep fresh ordinary identities, so an import
+    /// never overwrites an existing profile.
+    /// </summary>
+    /// <exception cref="ArgumentException">The name is empty, reserved or a duplicate.</exception>
+    public static string EnsureImportedProfileNameIsAcceptable(
+        string? name,
+        IEnumerable<ConfigurationProfile> existing)
+    {
+        ArgumentNullException.ThrowIfNull(existing);
+
+        var normalized = NormalizeProfileName(name);
+        if (string.Equals(normalized, ProtectedBaselineName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"The profile name '{ProtectedBaselineName}' is reserved for the protected verified baseline.");
+        }
+
+        EnsureNameIsUnique(normalized, existing);
+        return normalized;
     }
 
     /// <summary>
@@ -275,4 +413,36 @@ public static class ConfigurationProfileOperations
             entry => entry.Key,
             entry => new Dictionary<MonitoringMetric, MonitoringMetricPreference>(entry.Value));
     }
+}
+
+/// <summary>
+/// The controlled outcome of <see cref="ConfigurationProfileOperations.PersistImportedProfile"/>:
+/// whether the imported profile was persisted, whether persistence was
+/// cancelled by the caller's confirmation delegate, and the controlled
+/// error messages when it failed. Error messages never echo imported
+/// content.
+/// </summary>
+public sealed class ProfileImportPersistenceResult
+{
+    internal ProfileImportPersistenceResult(bool success, bool cancelled, IReadOnlyList<string> errors)
+    {
+        Success = success;
+        Cancelled = cancelled;
+        Errors = errors;
+    }
+
+    /// <summary>True when the imported profile was appended and saved.</summary>
+    public bool Success { get; }
+
+    /// <summary>True when the caller's confirmation declined persistence; nothing was written.</summary>
+    public bool Cancelled { get; }
+
+    /// <summary>Controlled error messages; empty on success or cancellation.</summary>
+    public IReadOnlyList<string> Errors { get; }
+
+    internal static ProfileImportPersistenceResult Persisted() => new(true, false, []);
+
+    internal static ProfileImportPersistenceResult CancelledOutcome() => new(false, true, []);
+
+    internal static ProfileImportPersistenceResult Failed(string error) => new(false, false, [error]);
 }

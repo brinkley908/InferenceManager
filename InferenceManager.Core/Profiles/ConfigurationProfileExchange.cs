@@ -42,13 +42,13 @@ public sealed class ProfileImportResult
 /// the API key, the internal profile identifier, the protected-baseline
 /// designation or any persistence metadata.
 ///
-/// Export never modifies its source and import never persists or applies
-/// anything: the imported candidate is an in-memory object owned by the
-/// caller. No file, directory, backend executable or credential is ever
-/// accessed by these operations, so a Linux path remains importable on
-/// Windows unchanged.
+/// The pure in-memory export/import operations never modify or access any
+/// file, directory, backend executable or credential, so a Linux path
+/// remains importable on Windows unchanged. The file-backed operations
+/// (see the Files partial) add bounded reading, strict UTF-8 decoding,
+/// destination protection and explicit overwrite authorisation.
 /// </summary>
-public static class ConfigurationProfileExchange
+public static partial class ConfigurationProfileExchange
 {
     /// <summary>The fixed format identifier every exchange document must carry.</summary>
     public const string FormatIdentifier = "AIM.ConfigurationProfile";
@@ -197,6 +197,13 @@ public static class ConfigurationProfileExchange
             // The reader rejects unpaired Unicode surrogates while decoding.
             // This catch is scoped to the parse call only, so unrelated
             // programming errors are never suppressed.
+            return ProfileImportResultFactory.Failure("Document contains malformed Unicode.");
+        }
+        catch (ArgumentException)
+        {
+            // JsonDocument.Parse rejects an input string that contains raw
+            // unpaired UTF-16 surrogate code units outright. Scoped to the
+            // parse call only, so unrelated programming errors still surface.
             return ProfileImportResultFactory.Failure("Document contains malformed Unicode.");
         }
 

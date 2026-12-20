@@ -6,7 +6,7 @@
 
 9d.2–9d.4 committed on main at `478b474`, including the 9f specification updates. Windows Release verification passed 436/436. Linux visual checks covered 9d.3 (current ZIP). The 9d.4 ambiguous GPU identity fixes were verified with synthetic inventories on Windows.
 
-9e.1 and 9e.1a Core exchange and tests independently verified on Windows Release (469/469). Await combined commit by Richard including both untracked files. Next, 9e.2 import/export UI and safe storage. Bound reads and decode strict UTF-8 before import. A raw unpaired UTF-16 code unit passed directly in memory throws, while invalid JSON escapes are safely rejected. Never overwrite corrupt or unreadable profile storage after Load() returns an empty fallback.
+9e.1/9e.1a committed at `eb5d3f0` (469 tests). 9e.2a through 9e.2a.2 await commit by Richard. [Independent Windows Release review](docs/reports/09e/InferenceManager-9e.2a.2-AtlasReview-Report.md) passed 503/503 and confirmed preservation of profiles added during confirmation. Keep one writer. Next after commit, 9e.2b import/export UI in Manage profiles.
 
 ## Remaining roadmap
 
@@ -19,10 +19,13 @@
 
 ## Evidence and time
 
-Windows Downloads holds InferenceManager-9d-LinuxAcceptance-Report.md, InferenceManager-9d1-LinuxPublish-Report.md and earlier milestone reports. Recorded implementation time at least ~17h56m (~16h40m through 9c.2e plus ~56m and ~20m). Excludes unmeasured gaps, independent checks, packaging and manual acceptance.
+See [milestone reports](docs/reports/), including [9d Linux acceptance](docs/reports/09d/InferenceManager-9d-LinuxAcceptance-Report.md) and [9d.1 packaging](docs/reports/09d/InferenceManager-9d1-LinuxPublish-Report.md). Recorded implementation time at least ~17h56m (~16h40m through 9c.2e plus ~56m and ~20m). Excludes unmeasured gaps, independent checks, packaging and manual acceptance.
 
-9d.2 reported ~58m wall time (09:55–10:53 UTC, ETA 8–12m), cumulative recorded wall time ~18h54m including this interval. Checkpoint delay unquantified. Independent checks excluded. See InferenceManager-ProfileComparisonPresentation-Report.md in Downloads.
-9d.3 reported ~11m (11:00–11:11 UTC, ETA 3–5m), cumulative recorded wall time ~19h05m excluding independent checks. See InferenceManager-ComparisonGpuLabels-Report.md in Downloads.
-9d.4 ~4m (11:22–11:26 UTC, ETA 3–5m), cumulative recorded wall time ~19h09m excluding independent verification (~9s) and synthetic probes. See InferenceManager-AmbiguousGpuIdentity-Report.md in Downloads.
-9e.1 ~67m (11:43–12:50 UTC), cumulative reported wall time ~20h16m excluding independent checks. See InferenceManager-ProfileExchangeFoundation-Report.md in Downloads.
-9e.1a estimated ~60m (14:54–15:54 UTC, ETA 5–10m), cumulative ~21h16m excluding independent checks. See InferenceManager-9e1a-AtlasReview-Report.md in Downloads.
+9d.2 reported ~58m wall time (09:55–10:53 UTC, ETA 8–12m), cumulative recorded wall time ~18h54m including this interval. Checkpoint delay unquantified. Independent checks excluded. See [report](docs/reports/09d/InferenceManager-ProfileComparisonPresentation-Report.md).
+9d.3 reported ~11m (11:00–11:11 UTC, ETA 3–5m), cumulative recorded wall time ~19h05m excluding independent checks. See [report](docs/reports/09d/InferenceManager-ComparisonGpuLabels-Report.md).
+9d.4 ~4m (11:22–11:26 UTC, ETA 3–5m), cumulative recorded wall time ~19h09m excluding independent verification (~9s) and synthetic probes. See [report](docs/reports/09d/InferenceManager-AmbiguousGpuIdentity-Report.md).
+9e.1 ~67m (11:43–12:50 UTC), cumulative reported wall time ~20h16m excluding independent checks. See [report](docs/reports/09e/InferenceManager-ProfileExchangeFoundation-Report.md).
+9e.1a estimated ~60m (14:54–15:54 UTC, ETA 5–10m), cumulative ~21h16m excluding independent checks. See [report](docs/reports/09e/InferenceManager-9e1a-AtlasReview-Report.md).
+9e.2a reported ~12m implementation (16:03–16:15 UTC, ETA 15–25m). Cumulative ~21h28m excluding independent verification and unmeasured gaps.
+9e.2a.1 reported ~20m22s (16:58:02–17:18:24 UTC, ETA 10–15m), cumulative ~21h48m excluding independent checks.
+9e.2a.2 reported ~4m (17:25:35–17:29:17 UTC, ETA 5–10m), cumulative ~21h52m excluding independent checks.
