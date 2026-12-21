@@ -4,9 +4,9 @@
 
 ## Next step
 
-9d.2–9d.4 committed on main at `478b474`, including the 9f specification updates. Windows Release verification passed 436/436. Linux visual checks covered 9d.3 (current ZIP). The 9d.4 ambiguous GPU identity fixes were verified with synthetic inventories on Windows.
+9d.2–9d.4 committed on main at `478b474`, including the 9f specification updates. Windows Release verification passed 436/436. Linux visual checks covered 9d.3. The 9d.4 ambiguous GPU identity fixes were verified with synthetic inventories on Windows.
 
-9e.1/9e.1a committed at `eb5d3f0` (469 tests). 9e.2a through 9e.2a.2 await commit by Richard. [Independent Windows Release review](docs/reports/09e/InferenceManager-9e.2a.2-AtlasReview-Report.md) passed 503/503 and confirmed preservation of profiles added during confirmation. Keep one writer. Next after commit, 9e.2b import/export UI in Manage profiles.
+9e.2b through 9e.2b.6 on main at `790a3b5` await commit by Richard. [Windows Release](docs/reports/09e/InferenceManager-9e.2b.6-AtlasReview-Report.md) passed 558/558. [Linux retest](docs/reports/09e/InferenceManager-9e.2b.6-LinuxAcceptance-Report.md) confirmed cancellation, edited filenames and single overwrite confirmation on `20261221204806985Z`. Next after commit, 9f inference controls (SPECIFICATION.md §16).
 
 ## Remaining roadmap
 
@@ -29,3 +29,10 @@ See [milestone reports](docs/reports/), including [9d Linux acceptance](docs/rep
 9e.2a reported ~12m implementation (16:03–16:15 UTC, ETA 15–25m). Cumulative ~21h28m excluding independent verification and unmeasured gaps.
 9e.2a.1 reported ~20m22s (16:58:02–17:18:24 UTC, ETA 10–15m), cumulative ~21h48m excluding independent checks.
 9e.2a.2 reported ~4m (17:25:35–17:29:17 UTC, ETA 5–10m), cumulative ~21h52m excluding independent checks.
+9e.2b reported ~74m (17:36–18:50 UTC, ETA 20–30m), cumulative ~23h06m excluding independent checks and unmeasured gaps.
+9e.2b.1 (21 Dec, ETA 10–15m) ~15:40–17:25 UTC, ~105m elapsed including an estimated ~75m interruption. Cumulative ~24h51m elapsed or ~23h36m excluding that gap. Independent checks excluded.
+9e.2b.2 (21 Dec, ETA 3–5m) ~17:29–17:39 UTC, ~10m. Cumulative ~23h46m excluding the earlier estimated interruption, ~25h01m including it. Independent checks excluded.
+9e.2b.3 (21 Dec, ETA 10–15m) ~18:06–19:00 UTC, ~54m. Cumulative ~24h40m excluding earlier interruption, ~25h55m including it. Independent checks excluded.
+9e.2b.4 (21 Dec, ETA 15–25m) estimated ~8m39s from ~19:08 to report timestamp 19:16:39 UTC. Supersedes erroneous 19:35 finish.
+9e.2b.5 (21 Dec, ETA 10–15m) 19:22:36–20:09:13 UTC, 46m37s. Cumulative ~25h35m excluding the earlier interruption, ~26h50m including it. Independent checks excluded.
+9e.2b.6 (21 Dec, ETA 10–15m) reported 20:24:33–20:37:50 UTC including final checks, 13m17s. Cumulative ~25h48m excluding the earlier interruption, ~27h03m including it. Independent checks excluded.

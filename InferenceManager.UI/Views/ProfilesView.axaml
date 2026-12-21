@@ -61,6 +61,12 @@
 						<Button Content="Compare…" Command="{Binding CompareConfigurationsCommand}"
 								Margin="0,0,12,8"
 								ToolTip.Tip="Opens the read-only comparison dialog: compare any saved profile or the current working configuration. Never applies a profile or changes any setting." />
+						<Button Content="Import…" Command="{Binding ImportProfileCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Imports a portable JSON profile document. The proposed name, compatibility warnings and a comparison against the current configuration are reviewed before anything is saved. Imported paths are never executed or probed." />
+						<Button Content="Export…" Command="{Binding ExportProfileCommand}"
+								Margin="0,0,12,8"
+								ToolTip.Tip="Exports the selected saved profile as a portable JSON document. An existing file is only replaced after explicit confirmation. Credentials are never exported." />
 					</WrapPanel>
 				</StackPanel>
 			</Border>

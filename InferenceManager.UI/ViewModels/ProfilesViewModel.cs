@@ -18,8 +18,11 @@ namespace InferenceManager.UI.ViewModels;
 /// </summary>
 public sealed partial class ProfilesViewModel : ViewModelBase
 {
-    /// <summary>Fixed name of the protected baseline profile.</summary>
-    public const string ProtectedBaselineName = "Verified baseline";
+    /// <summary>
+    /// Fixed name of the protected baseline profile. Aliased to the single
+    /// Core constant so the reserved name exists in exactly one place.
+    /// </summary>
+    public const string ProtectedBaselineName = ConfigurationProfileOperations.ProtectedBaselineName;
 
     private readonly AppServices _services;
     private readonly ConfigurationProfileStore _profileStore;
@@ -87,6 +90,21 @@ public sealed partial class ProfilesViewModel : ViewModelBase
     public Func<string, string, Task<bool>> OverwriteConfirmationHandler { get; set; } =
         static (_, _) => Task.FromResult(false);
 
+    private Func<string, string, Task<bool>>? _exportOverwriteConfirmationHandler;
+
+    /// <summary>
+    /// Asks the user to explicitly confirm replacing an existing export file.
+    /// The application wires this to file-specific wording ("Keep file") and
+    /// the active Manage profiles owner; while unset it falls back to the
+    /// shared <see cref="OverwriteConfirmationHandler"/>. The default still
+    /// refuses, so an export can never silently replace a file.
+    /// </summary>
+    public Func<string, string, Task<bool>>? ExportOverwriteConfirmationHandler
+    {
+        get => _exportOverwriteConfirmationHandler;
+        set => SetProperty(ref _exportOverwriteConfirmationHandler, value);
+    }
+
     /// <summary>
     /// Optional dedicated prompt for renaming a profile: receives the current
     /// name and returns the new name, or null when cancelled. When null, the
@@ -112,6 +130,66 @@ public sealed partial class ProfilesViewModel : ViewModelBase
             SaveAsProfileCommand.NotifyCanExecuteChanged();
         }
     }
+
+    private Func<string, Task<string?>>? _exportSavePrompt;
+
+    /// <summary>
+    /// Testable boundary for the export destination: receives the suggested
+    /// filesystem-safe file name and returns the absolute destination path,
+    /// or null when the user cancels. While unset, the Export command is
+    /// unavailable; the application wires this to the native storage save
+    /// picker. The view model never touches platform storage APIs itself.
+    /// </summary>
+    public Func<string, Task<string?>>? ExportSavePrompt
+    {
+        get => _exportSavePrompt;
+        set
+        {
+            SetProperty(ref _exportSavePrompt, value);
+            ExportProfileCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private Func<Task<string?>>? _importOpenPrompt;
+
+    /// <summary>
+    /// Testable boundary for the import source: returns the absolute path of
+    /// the selected portable profile document, or null when the user cancels.
+    /// While unset, the Import command is unavailable — but it is never gated
+    /// on the saved-profile list, so importing remains available when no
+    /// profiles exist. The application wires this to the native storage open
+    /// picker.
+    /// </summary>
+    public Func<Task<string?>>? ImportOpenPrompt
+    {
+        get => _importOpenPrompt;
+        set
+        {
+            SetProperty(ref _importOpenPrompt, value);
+            ImportProfileCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// Testable boundary for the import review dialog: receives the proposed
+    /// profile name, compatibility warnings and the validated candidate,
+    /// and returns the user-confirmed profile name, or null when the user
+    /// cancels. The field is initialised with the refusal path, so even if the
+    /// handler is never wired — or is explicitly reset to null — an import
+    /// safely refuses instead of throwing or persisting anything.
+    /// </summary>
+    public Func<ProfileImportPreviewRequest, Task<string?>>? ImportPreviewHandler
+    {
+        get => _importPreviewHandler;
+        set => SetProperty(ref _importPreviewHandler, value ?? RefuseImportPreview);
+    }
+
+    // Initialised to the refusal path so an unwired handler can never be
+    // invoked as null: imports safely refuse without throwing or persisting.
+    private Func<ProfileImportPreviewRequest, Task<string?>> _importPreviewHandler = RefuseImportPreview;
+
+    private static Task<string?> RefuseImportPreview(ProfileImportPreviewRequest _) =>
+        Task.FromResult<string?>(null);
 
     [ObservableProperty]
     private ConfigurationProfile? _selectedProfile;
@@ -139,6 +217,7 @@ public sealed partial class ProfilesViewModel : ViewModelBase
         DuplicateSelectedProfileCommand.NotifyCanExecuteChanged();
         DeleteSelectedProfileCommand.NotifyCanExecuteChanged();
         UpdateSelectedProfileCommand.NotifyCanExecuteChanged();
+        ExportProfileCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnNewProfileNameChanged(string value)
@@ -395,7 +474,148 @@ public sealed partial class ProfilesViewModel : ViewModelBase
 
     private bool CanApplySelectedProfile() => SelectedProfile is { Snapshot: not null };
 
-    private void ReloadProfiles(string? selectProfileId = null)
+    /// <summary>
+    /// "Import…": reads a portable profile document through the wired open
+    /// picker, validates it with the shared credential-free exchange logic,
+    /// presents the review dialog (proposed name, compatibility warnings and
+    /// a comparison against the live settings) and persists the imported
+    /// profile only after explicit confirmation. Imported backend paths and
+    /// model locations are never executed or probed; imported names can never
+    /// claim the reserved baseline name or duplicate an existing profile;
+    /// live settings are never modified by an import.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanImportProfile))]
+    private async Task ImportProfileAsync()
+    {
+        string? path;
+        try
+        {
+            path = await ImportOpenPrompt!();
+        }
+        catch (Exception e) when (e is NotSupportedException or OperationCanceledException)
+        {
+            // An unsupported storage provider is reported distinctly from a
+            // user cancellation; nothing is imported in either case.
+            StatusText = e is NotSupportedException
+                ? "File selection is unavailable; the storage provider does not expose local file paths."
+                : "Profile import cancelled; no profiles were changed.";
+            return;
+        }
+
+        if (path is null)
+        {
+            StatusText = "Profile import cancelled; no profiles were changed.";
+            return;
+        }
+
+        var result = ConfigurationProfileExchange.ImportProfileFromFile(path);
+        if (!result.Success || result.Profile is null)
+        {
+            StatusText = "Profile import failed: " + string.Join(" ", result.Errors);
+            return;
+        }
+
+        var imported = result.Profile;
+        var accepted = await ImportPreviewHandler!(new ProfileImportPreviewRequest(
+            imported.Name, result.Warnings, imported));
+        if (accepted is null)
+        {
+            StatusText = "Profile import cancelled; no profiles were changed.";
+            return;
+        }
+
+        imported.Name = accepted;
+
+        // The review dialog is the explicit confirmation; persistence still
+        // re-reads and revalidates storage after that confirmation, so
+        // profiles added, renamed or damaged meanwhile are never lost.
+        var persistence = ConfigurationProfileOperations.PersistImportedProfile(
+            imported, _profileStore, confirmPersistence: () => true);
+
+        if (persistence.Success)
+        {
+            // Select the newly imported profile without applying it: importing
+            // never writes back into the live settings.
+            ReloadProfiles(selectProfileName: imported.Name);
+            StatusText = $"Profile '{imported.Name}' imported to {_profileStore.FilePath}. "
+                + "It was not applied; use Apply selected profile to update the current configuration explicitly.";
+        }
+        else if (persistence.Cancelled)
+        {
+            StatusText = "Profile import cancelled; no profiles were changed.";
+        }
+        else
+        {
+            StatusText = "Profile import refused: " + string.Join(" ", persistence.Errors);
+        }
+    }
+
+    private bool CanImportProfile() => ImportOpenPrompt is not null;
+
+    /// <summary>
+    /// "Export…": writes the selected saved snapshot to a portable JSON
+    /// document through the wired save picker. The protected verified baseline
+    /// exports as an ordinary portable profile; credentials are never exported.
+    /// An existing destination is only replaced after explicit overwrite
+    /// confirmation, and every destination protection in the exchange layer
+    /// still applies. Export requires a selected saved profile.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExportProfile))]
+    private async Task ExportProfileAsync()
+    {
+        if (SelectedProfile is not { } profile)
+        {
+            return;
+        }
+
+        var suggested = ConfigurationProfileExchange.SuggestExportFileName(profile.Name);
+
+        string? destination;
+        try
+        {
+            destination = await ExportSavePrompt!(suggested);
+        }
+        catch (Exception e) when (e is NotSupportedException or OperationCanceledException)
+        {
+            // An unsupported storage provider is reported distinctly from a
+            // user cancellation; no file is written in either case.
+            StatusText = e is NotSupportedException
+                ? "File selection is unavailable; the storage provider does not expose local file paths."
+                : "Profile export cancelled; no file was written.";
+            return;
+        }
+
+        if (destination is null)
+        {
+            StatusText = "Profile export cancelled; no file was written.";
+            return;
+        }
+
+        // An existing destination is only replaced with explicit authorisation;
+        // the exchange layer independently re-enforces every protection.
+        var overwrite = false;
+        if (File.Exists(destination))
+        {
+            if (!await (ExportOverwriteConfirmationHandler ?? OverwriteConfirmationHandler)(
+                    "Overwrite export file?",
+                    "A file already exists at the chosen destination. Overwrite it with the exported profile?"))
+            {
+                StatusText = "Profile export cancelled; the existing file was left unchanged.";
+                return;
+            }
+
+            overwrite = true;
+        }
+
+        var result = ConfigurationProfileExchange.ExportProfileToFile(profile, destination, overwrite);
+        StatusText = result.Success
+            ? $"Profile '{profile.Name}' exported to {result.DestinationPath}."
+            : "Profile export failed: " + string.Join(" ", result.Errors);
+    }
+
+    private bool CanExportProfile() => ExportSavePrompt is not null && SelectedProfile is not null;
+
+    private void ReloadProfiles(string? selectProfileId = null, string? selectProfileName = null)
     {
         _profiles.Clear();
         foreach (var profile in _profileStore.Load().OrderBy(profile => profile.Name, StringComparer.OrdinalIgnoreCase))
@@ -409,9 +629,11 @@ public sealed partial class ProfilesViewModel : ViewModelBase
             Profiles.Add(profile);
         }
 
-        SelectedProfile = selectProfileId is null
-            ? null
-            : Profiles.FirstOrDefault(profile => profile.Id == selectProfileId);
+        SelectedProfile = selectProfileId is not null
+            ? Profiles.FirstOrDefault(profile => profile.Id == selectProfileId)
+            : selectProfileName is not null
+                ? Profiles.FirstOrDefault(profile => string.Equals(profile.Name, selectProfileName, StringComparison.Ordinal))
+                : null;
         HasProtectedBaseline = _profiles.Any(profile => profile.IsProtectedBaseline);
         HasNoProfiles = _profiles.Count == 0;
         CompareConfigurationsCommand.NotifyCanExecuteChanged();

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Platform.Storage;
 using InferenceManager.UI.ViewModels;
 
 namespace InferenceManager.UI.Views;
@@ -115,6 +116,117 @@ public partial class MainWindow : Window
             return dialog.Result;
         };
 
+        // Import/export file exchange: the native storage pickers live here in
+        // the view layer; the view model only ever sees these testable seams.
+        // Assigning delegate properties (never +=) keeps each seam wired
+        // exactly once even when the handlers are rewired.
+        profiles.ExportSavePrompt = async suggestedFileName =>
+        {
+            // Every dialog is owned by the Manage profiles window while it is
+            // open (otherwise by the main window), so focus returns to it.
+            var owner = _profileManagementDialog ?? this;
+
+            if (OperatingSystem.IsWindows())
+            {
+                // The Windows provider honours ShowOverwritePrompt = false
+                // (verified in the Avalonia 12.2.1 implementation, which clears
+                // FOS_OVERWRITEPROMPT), so the native picker stays silent and
+                // AIM's dedicated confirmation is the only prompt. The save
+                // picker also preserves the suggested file name.
+                var file = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Export profile",
+                    SuggestedFileName = suggestedFileName,
+                    DefaultExtension = ".json",
+                    FileTypeChoices = [PortableProfileFileType],
+
+                    // The native platform overwrite prompt is suppressed so
+                    // AIM's explicit file-specific confirmation is the only one
+                    // shown: exactly one prompt per overwrite attempt.
+                    ShowOverwritePrompt = false,
+                });
+                if (file is null)
+                {
+                    return null;
+                }
+
+                // TryGetLocalPath performs the provider-specific conversion to
+                // a local file system path exactly once; Uri.AbsolutePath would
+                // percent-encode names containing spaces, '#' or non-ASCII text.
+                var localPath = file.TryGetLocalPath();
+                if (localPath is null)
+                {
+                    throw new NotSupportedException(
+                        "The storage provider does not expose local file paths.");
+                }
+
+                return localPath;
+            }
+
+            // Linux storage providers are not uniform: the GTK dialog honours
+            // ShowOverwritePrompt, but the portal-based provider ignores it
+            // entirely (the portal SaveFile request carries no overwrite
+            // semantics and never communicates overwrite consent back to the
+            // application), and the native open picker cannot reliably target
+            // a file that does not exist yet. Export therefore uses a small
+            // AIM-controlled destination dialog on non-Windows platforms: the
+            // user picks a folder natively and types the file name, the name is
+            // validated by the shared Core destination logic, and overwrite
+            // confirmation remains AIM's dedicated handler — unambiguously the
+            // only prompt, with consent never inferred from the destination.
+            var profileName = profiles.SelectedProfile?.Name ?? "profile";
+            var dialog = new ExportDestinationDialog(profileName, suggestedFileName, owner);
+            await dialog.ShowDialog(owner);
+            return dialog.SelectedDestination;
+        };
+
+        profiles.ImportOpenPrompt = async () =>
+        {
+            var owner = _profileManagementDialog ?? this;
+            var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Import profile",
+                AllowMultiple = false,
+                FileTypeFilter = [PortableProfileFileType],
+            });
+            if (files.Count == 0)
+            {
+                return null;
+            }
+
+            var localPath = files[0].TryGetLocalPath();
+            if (localPath is null)
+            {
+                throw new NotSupportedException(
+                    "The storage provider does not expose local file paths.");
+            }
+
+            return localPath;
+        };
+
+        // File-specific overwrite confirmation for exports: the cancel wording
+        // refers to keeping the existing file, not the existing profile.
+        // Assignment (never +=) keeps this seam wired exactly once.
+        profiles.ExportOverwriteConfirmationHandler = async (title, message) =>
+        {
+            var owner = _profileManagementDialog ?? this;
+            var dialog = new ConfirmationDialog(title, message, confirmLabel: "Overwrite", cancelLabel: "Keep file");
+            await dialog.ShowDialog(owner);
+            return dialog.Confirmed;
+        };
+
+        profiles.ImportPreviewHandler = async request =>
+        {
+            var dialog = new ProfileImportPreviewDialog(
+                request, profiles.LiveSettings, profiles.Profiles, profiles.CachedHardwareInventory);
+
+            // The review dialog is owned by the Manage profiles window while it
+            // is open (otherwise by the main window); focus returns to the
+            // Manage profiles window afterwards.
+            await dialog.ShowDialog(_profileManagementDialog ?? this);
+            return dialog.AcceptedName;
+        };
+
         configuration.ManageProfilesRequested += OnManageProfilesRequested;
 
         // The comparison request is wired exactly once per profile view model,
@@ -122,6 +234,15 @@ public partial class MainWindow : Window
         profiles.CompareRequested += OnCompareRequested;
         _wiredProfiles = profiles;
     }
+
+    /// <summary>
+    /// Restricts the native import/export pickers to JSON, matching the
+    /// credential-free portable profile exchange format.
+    /// </summary>
+    private static FilePickerFileType PortableProfileFileType => new("Configuration profile (*.json)")
+    {
+        Patterns = ["*.json"],
+    };
 
     /// <summary>
     /// Opens the compact Manage Profiles dialog, reusing the existing

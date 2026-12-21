@@ -789,4 +789,150 @@ public sealed class ConfigurationProfileExchangeFileTests : IDisposable
             Assert.DoesNotContain("\"Name\"", error, StringComparison.Ordinal);
         }
     }
+
+    // ---- Task 9e.2b.4: controlled Linux export destination selection ----
+
+    private string NewSubfolder(string name)
+    {
+        var path = Path.Combine(_directory, name);
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    [Fact]
+    public void ResolveExportDestinationConstructsTheExactDestinationWithoutTouchingDisk()
+    {
+        var folder = NewSubfolder("exports");
+
+        var destination = ConfigurationProfileExchange.ResolveExportDestination(folder, "My Profile.json");
+
+        Assert.Equal(Path.GetFullPath(Path.Combine(folder, "My Profile.json")), destination, ignoreCase: true);
+
+        // Opening/validation never creates anything on disk.
+        Assert.Empty(Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationAcceptsAnExistingFileNameWithoutModifyingIt()
+    {
+        var folder = NewSubfolder("exports");
+        var existing = Path.Combine(folder, "already-here.json");
+        File.WriteAllText(existing, "sentinel content");
+
+        var destination = ConfigurationProfileExchange.ResolveExportDestination(folder, "already-here.json");
+
+        Assert.Equal(Path.GetFullPath(existing), destination, ignoreCase: true);
+
+        // Resolution alone never writes: the overwrite decision stays with the
+        // view model's confirmation and the Core export protections.
+        Assert.Equal("sentinel content", File.ReadAllText(existing));
+        Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRejectsEmptyOrWhitespaceFileNames()
+    {
+        var folder = NewSubfolder("exports");
+
+        foreach (var name in new string?[] { null, string.Empty, "   " })
+        {
+            Assert.Throws<ArgumentException>(() => ConfigurationProfileExchange.ResolveExportDestination(folder, name));
+        }
+
+        Assert.Empty(Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRequiresOrAppendsTheJsonExtension()
+    {
+        var folder = NewSubfolder("exports");
+
+        // A missing extension is appended automatically.
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(folder, "notes.json")),
+            ConfigurationProfileExchange.ResolveExportDestination(folder, "notes"),
+            ignoreCase: true);
+
+        // An explicit non-.json extension is rejected with clear guidance
+        // (9e.2b.5 clarification): only a missing extension is appended.
+        Assert.Throws<ArgumentException>(() =>
+            ConfigurationProfileExchange.ResolveExportDestination(folder, "notes.txt"));
+
+        // A name consisting solely of the .json extension is rejected.
+        Assert.Throws<ArgumentException>(() =>
+            ConfigurationProfileExchange.ResolveExportDestination(folder, ".json"));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRejectsPathsSeparatorsAndTraversal()
+    {
+        var folder = NewSubfolder("exports");
+
+        foreach (var name in new[] { "/tmp/evil.json", "..\\..\\evil.json", "../evil.json", "..", ".", @"C:\evil.json", "a/b.json", "a\\b.json" })
+        {
+            Assert.Throws<ArgumentException>(() => ConfigurationProfileExchange.ResolveExportDestination(folder, name));
+        }
+
+        Assert.Empty(Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationPreservesSpacesUnicodeHashAndLiteralPercent()
+    {
+        var folder = NewSubfolder("exports");
+
+        var destination = ConfigurationProfileExchange.ResolveExportDestination(
+            folder, "mon profil été #100% 20.json");
+
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(folder, "mon profil été #100% 20.json")),
+            destination,
+            ignoreCase: true);
+
+        // Nothing was percent-decoded or otherwise mangled: the resolved path
+        // ends with the exact user-entered name.
+        Assert.Equal("mon profil été #100% 20.json", Path.GetFileName(destination));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRejectsInvalidFileNameCharacters()
+    {
+        var folder = NewSubfolder("exports");
+        var invalidProbe = new string(Path.GetInvalidFileNameChars().Where(character => character != '\0').ToArray());
+        Assert.NotEmpty(invalidProbe);
+
+        Assert.Throws<ArgumentException>(() =>
+            ConfigurationProfileExchange.ResolveExportDestination(folder, "bad" + invalidProbe[0] + ".json"));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRejectsAMissingFolder()
+    {
+        var missing = Path.Combine(_directory, "does-not-exist");
+
+        Assert.Throws<ArgumentException>(() =>
+            ConfigurationProfileExchange.ResolveExportDestination(missing, "profile.json"));
+        Assert.Throws<ArgumentException>(() =>
+            ConfigurationProfileExchange.ResolveExportDestination(null, "profile.json"));
+    }
+
+    [Fact]
+    public void ResolveExportDestinationRoundTripsAnExportThroughTheResolvedPath()
+    {
+        var folder = NewSubfolder("exports");
+        var destination = ConfigurationProfileExchange.ResolveExportDestination(folder, "round trip.json");
+
+        var export = ConfigurationProfileExchange.ExportProfileToFile(CreateSyntheticProfile("RoundTrip"), destination);
+        Assert.True(export.Success, string.Join("; ", export.Errors));
+        Assert.Equal(destination, export.DestinationPath, ignoreCase: true);
+
+        var import = ConfigurationProfileExchange.ImportProfileFromFile(destination);
+        Assert.True(import.Success, string.Join("; ", import.Errors));
+        Assert.Equal("RoundTrip", import.Profile!.Name);
+
+        // The existing overwrite protection still applies to the resolved path.
+        var refused = ConfigurationProfileExchange.ExportProfileToFile(CreateSyntheticProfile("Other"), destination);
+        Assert.False(refused.Success);
+        Assert.Equal("RoundTrip", ConfigurationProfileExchange.ImportProfileFromFile(destination).Profile!.Name);
+    }
 }
