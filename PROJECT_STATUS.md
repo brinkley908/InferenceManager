@@ -6,11 +6,13 @@
 
 9d.2–9d.4 committed on main at `478b474`, including the 9f specification updates. Windows Release verification passed 436/436. Linux visual checks covered 9d.3. The 9d.4 ambiguous GPU identity fixes were verified with synthetic inventories on Windows.
 
-9e.2b through 9e.2b.6 on main at `790a3b5` await commit by Richard. [Windows Release](docs/reports/09e/InferenceManager-9e.2b.6-AtlasReview-Report.md) passed 558/558. [Linux retest](docs/reports/09e/InferenceManager-9e.2b.6-LinuxAcceptance-Report.md) confirmed cancellation, edited filenames and single overwrite confirmation on `20261221204806985Z`. Next after commit, 9f inference controls (SPECIFICATION.md §16).
+Richard committed 9e.2b through 9e.2b.6 on main at `9ee97e8`. [Windows Release review](docs/reports/09e/InferenceManager-9e.2b.6-AtlasReview-Report.md) passed 558/558. [Linux acceptance](docs/reports/09e/InferenceManager-9e.2b.6-LinuxAcceptance-Report.md) passed on candidate `20261221204806985Z` (`790a3b5+dirty`).
+
+[9f.2 foundation review](docs/reports/09f/InferenceManager-9f.2-AtlasReview-Report.md) passed 589/589 in Release on the uncommitted working tree. Both automatic controls preserve v1 exports. Either manual override selects v2. Richard owns acceptance and commit. Next is 9f.3 GGUF block-count metadata, then 9f.4 sliders and numeric inputs, then 9f.5 Linux acceptance. See [9f.1 Linux evidence](docs/reports/09f/InferenceManager-9f.1-AtlasReview-Report.md) for defaults and CPU topology.
 
 ## Remaining roadmap
 
-- 9f — Inference controls. Replace free-text GPU selection with an LM Studio-style device list and add separate K and V cache quantisation dropdowns. See SPECIFICATION.md §16. Verify profile round trips and launch preview without starting inference.
+- 9f.2–9f.5 — Implement and verify only GPU offload layers and CPU inference threads. Identify verified model and engine defaults separately from slider ranges and backend limits (SPECIFICATION.md §16). Verify automatic and above-range values survive profile round trips and launch preview without starting inference. Defer GPU device selection, K/V dropdowns and other inference controls.
 - Later review toolbar wrapping, clipped profile descriptions, stale status messages, first-open model discovery and the incompatible projector path shown while vision is off.
 - Profile editing moved forward from 9d. Default profile startup remains undecided. Audit profile coverage for backend identity/version, model, devices, loading options, context/KV/slots and vision. Add safe import/export and compatibility/resource checks. Keep overflow strict by default. Verify backend shift support and client coordination before optional middle truncation, rolling windows, compaction or recovery. Unified context is shared. Never silently drop instructions.
 - Verify vision on/off with real inference. Preserve Linux filesystem discovery and Windows simulation. Extend editable discovery roots, manual selection, backend versions and adapters (Strata, LM Studio, Ollama), copyable model IDs/paths, aliases, readiness and selected versus served identity.
@@ -36,3 +38,5 @@ See [milestone reports](docs/reports/), including [9d Linux acceptance](docs/rep
 9e.2b.4 (21 Dec, ETA 15–25m) estimated ~8m39s from ~19:08 to report timestamp 19:16:39 UTC. Supersedes erroneous 19:35 finish.
 9e.2b.5 (21 Dec, ETA 10–15m) 19:22:36–20:09:13 UTC, 46m37s. Cumulative ~25h35m excluding the earlier interruption, ~26h50m including it. Independent checks excluded.
 9e.2b.6 (21 Dec, ETA 10–15m) reported 20:24:33–20:37:50 UTC including final checks, 13m17s. Cumulative ~25h48m excluding the earlier interruption, ~27h03m including it. Independent checks excluded.
+9f.1 inventory (21 Dec, ETA 5–10m) reported 21:19:00–21:36:17 UTC, 17m17s. Cumulative ~26h05m excluding the earlier interruption, ~27h20m including it. Later unmeasured gap and independent review excluded.
+9f.2 (21 Dec, ETA 30–45m) reported 22:29:11–23:16:09 UTC, 46m58s. Cumulative ~26h52m excluding the earlier interruption, ~28h07m including it. Independent checks excluded.

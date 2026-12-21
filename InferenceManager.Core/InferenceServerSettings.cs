@@ -95,6 +95,31 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
         set => Set(ref _splitMode, value);
     }
 
+    /// <summary>
+    /// Explicit GPU offload layer count (--gpu-layers). Null means automatic:
+    /// no argument is generated and the backend decides (its verified default
+    /// is auto). Zero is a deliberate explicit zero-layer offload. Negative
+    /// values are rejected by <see cref="Validate"/>.
+    /// </summary>
+    public int? GpuOffloadLayers
+    {
+        get => _gpuOffloadLayers;
+        set => Set(ref _gpuOffloadLayers, value);
+    }
+
+    /// <summary>
+    /// Explicit generation CPU thread pool size (--threads). Null means
+    /// automatic: no argument is generated and the backend decides (its
+    /// verified default is -1). Zero and negative values are rejected by
+    /// <see cref="Validate"/>; the backend's -1 sentinel is never persisted
+    /// as an explicit manual override.
+    /// </summary>
+    public int? CpuThreads
+    {
+        get => _cpuThreads;
+        set => Set(ref _cpuThreads, value);
+    }
+
     /// <summary>Automatic GPU fitting (--fit on).</summary>
     public bool AutoFit
     {
@@ -201,6 +226,8 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
     private int _parallelSlots = 1;
     private List<string> _gpuDevices = new();
     private string? _splitMode;
+    private int? _gpuOffloadLayers;
+    private int? _cpuThreads;
     private bool _autoFit = true;
     private bool _flashAttention = true;
     private bool _kvUnified;
@@ -252,6 +279,16 @@ public sealed class InferenceServerSettings : INotifyPropertyChanged
         if (KvUnified && KvUnifiedPerSlotContext is <= 0)
         {
             issues.Add("Unified KV cache is enabled but the per-slot context limit is not set.");
+        }
+
+        if (GpuOffloadLayers is < 0)
+        {
+            issues.Add("GPU offload layers must not be negative.");
+        }
+
+        if (CpuThreads is <= 0)
+        {
+            issues.Add("CPU thread pool size must be a positive whole number when set explicitly.");
         }
 
         if (EnableVision && string.IsNullOrWhiteSpace(SelectedProjectorPath))

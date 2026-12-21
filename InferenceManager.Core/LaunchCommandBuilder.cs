@@ -85,6 +85,20 @@ public static class LaunchCommandBuilder
             pairs.Add(("--split-mode", settings.SplitMode!.Trim()));
         }
 
+        // Explicit GPU offload and generation thread controls. Both are emitted
+        // only when the user sets a value: omission preserves the backend's
+        // automatic behaviour (verified installed defaults: --gpu-layers auto,
+        // --threads -1). No --threads-batch argument is ever generated.
+        if (settings.GpuOffloadLayers is { } gpuOffloadLayers && gpuOffloadLayers >= 0)
+        {
+            pairs.Add(("--gpu-layers", gpuOffloadLayers.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        if (settings.CpuThreads is { } cpuThreads && cpuThreads > 0)
+        {
+            pairs.Add(("--threads", cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
         if (settings.ContextSize > 0)
         {
             pairs.Add(("--ctx-size", settings.ContextSize.ToString(System.Globalization.CultureInfo.InvariantCulture)));

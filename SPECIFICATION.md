@@ -591,10 +591,16 @@ WSL2 is not required. Avoid unnecessary changes to FatBoy's BIOS, virtualisation
 
 All significant supported backend settings should eventually be configurable.
 
+For GPU offload layers and CPU inference threads, pair a whole-number slider with a numeric input. Keep them in sync within the slider range. Allow typed values above the slider maximum, subject to verified backend limits. When the value exceeds the range, show the slider at its maximum and keep the exact number in the input, saved settings, profiles and launch command. Moving the slider explicitly selects a new value.
+
+Resolve each control independently. Preserve explicit user and profile values. Otherwise initialise the slider and numeric input from a verified model-specific default supported by the selected engine, falling back to the installed engine's default. Show the source. If the engine decides at load time or the value is unknown, show Auto without guessing a number. Model layer counts and CPU counts alone do not establish defaults.
+
+Re-evaluate automatic values when the model or engine changes. Keep automatic settings distinct from manual overrides in profiles and launch previews. Displaying a default must preserve existing launch behaviour, including omitted arguments.
+
 ### GPU allocation
 
 - Automatic fitting.
-- Manual GPU layer count.
+- Manual GPU offload layer count.
 - Select GPUs from a detected device list in the style of LM Studio. Show each GPU's name, VRAM capacity, backend and device ID, with an independent On/Off switch. Allow drag-to-reorder priority and provide an allocation strategy selector where supported. Explain how the selected backend uses device order.
 - Main GPU.
 - Layer splitting.
@@ -618,7 +624,7 @@ All significant supported backend settings should eventually be configurable.
 
 ### CPU and MoE settings
 
-- CPU threads.
+- CPU inference thread pool size.
 - Batch size.
 - Micro-batch size.
 - MoE CPU layer allocation.

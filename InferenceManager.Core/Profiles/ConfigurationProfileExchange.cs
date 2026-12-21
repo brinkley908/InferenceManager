@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace InferenceManager.Core;
 
@@ -53,8 +54,12 @@ public static partial class ConfigurationProfileExchange
     /// <summary>The fixed format identifier every exchange document must carry.</summary>
     public const string FormatIdentifier = "AIM.ConfigurationProfile";
 
-    /// <summary>The highest schema version this build can import.</summary>
-    public const int SchemaVersion = 1;
+    /// <summary>The highest schema version this build can import and export.</summary>
+    public const int SchemaVersion = 2;
+
+    // Schema version 1 carries no trace of the nullable GPU offload and CPU
+    // thread controls; absent controls mean automatic engine-managed behaviour.
+    private const int LegacySchemaVersion = 1;
 
     /// <summary>Maximum accepted document size in UTF-8 bytes.</summary>
     public const int MaximumDocumentBytes = 256 * 1024;
@@ -94,6 +99,8 @@ public static partial class ConfigurationProfileExchange
     };
 
     private const string NullablePerSlotContextProperty = "KvUnifiedPerSlotContext";
+    private const string NullableGpuOffloadLayersProperty = "GpuOffloadLayers";
+    private const string NullableCpuThreadsProperty = "CpuThreads";
     private const string MonitoringProperty = "Monitoring";
 
     // Monitoring allowlist.
@@ -112,6 +119,8 @@ public static partial class ConfigurationProfileExchange
     // Schema version 1 represents a complete configuration snapshot: every
     // property emitted by the production exporter must be present. Absent
     // properties are rejected; explicitly permitted null values remain valid.
+    // Schema version 2 additionally requires both new nullable inference
+    // controls (GpuOffloadLayers and CpuThreads) to be present.
     private static readonly string[] RequiredConfigurationProperties =
     {
         "LlamaServerPath", "BackendLibraryDirectories", "ModelSearchDirectories", "SelectedModelPath",
@@ -120,6 +129,13 @@ public static partial class ConfigurationProfileExchange
         "KCacheQuantization", "VCacheQuantization", "UseMockModels", "EnableVision",
         "SelectedProjectorPath", "Monitoring",
     };
+
+    private static readonly string[] RequiredConfigurationPropertiesV2 =
+    [
+        .. RequiredConfigurationProperties,
+        NullableGpuOffloadLayersProperty,
+        NullableCpuThreadsProperty,
+    ];
 
     private static readonly string[] RequiredMonitoringProperties =
     {
@@ -158,10 +174,24 @@ public static partial class ConfigurationProfileExchange
         var snapshot = profile.Snapshot
             ?? throw new InvalidOperationException("The profile has no configuration snapshot to export.");
 
+        var exported = ExportedConfiguration.FromSettings(snapshot);
+        var configurationNode = JsonSerializer.SerializeToNode(exported, ExportJsonOptions)!.AsObject();
+
+        // Version 1 exports carry no trace of the two new nullable controls,
+        // preserving the legacy document shape. Version 2 exports always
+        // include both properties, with explicit nulls for automatic values.
+        bool bothAutomatic = exported.GpuOffloadLayers is null && exported.CpuThreads is null;
+        if (bothAutomatic)
+        {
+            configurationNode.Remove(NullableGpuOffloadLayersProperty);
+            configurationNode.Remove(NullableCpuThreadsProperty);
+        }
+
         var document = new ExportedDocument
         {
             Name = profile.Name,
-            Configuration = ExportedConfiguration.FromSettings(snapshot),
+            SchemaVersion = bothAutomatic ? LegacySchemaVersion : SchemaVersion,
+            Configuration = configurationNode,
         };
         return JsonSerializer.Serialize(document, ExportJsonOptions);
     }
@@ -222,7 +252,7 @@ public static partial class ConfigurationProfileExchange
                 return ProfileImportResultFactory.Failure("Document root must be a JSON object.");
             }
 
-            ValidateEnvelope(document.RootElement, errors);
+            var schemaVersion = ValidateEnvelope(document.RootElement, errors);
             if (errors.Count > 0)
             {
                 return ProfileImportResultFactory.Failure(errors);
@@ -230,7 +260,7 @@ public static partial class ConfigurationProfileExchange
 
             var configuration = document.RootElement.GetProperty("Configuration");
 
-            ValidateConfiguration(configuration, errors);
+            ValidateConfiguration(configuration, errors, schemaVersion);
             if (errors.Count > 0)
             {
                 return ProfileImportResultFactory.Failure(errors);
@@ -277,14 +307,14 @@ public static partial class ConfigurationProfileExchange
 
     private static readonly string[] RequiredEnvelopeProperties = { "Format", "SchemaVersion", "Name", "Configuration" };
 
-    private static void ValidateEnvelope(JsonElement root, List<string> errors)
+    private static int ValidateEnvelope(JsonElement root, List<string> errors)
     {
         foreach (var property in root.EnumerateObject())
         {
             if (!RequiredEnvelopeProperties.Contains(property.Name, StringComparer.Ordinal))
             {
                 errors.Add("Document contains an unexpected top-level property.");
-                return;
+                return 0;
             }
         }
 
@@ -298,7 +328,7 @@ public static partial class ConfigurationProfileExchange
 
         if (errors.Count > 0)
         {
-            return;
+            return 0;
         }
 
         if (!TryReadWellFormedString(root.GetProperty("Format"), out var formatText)
@@ -308,7 +338,8 @@ public static partial class ConfigurationProfileExchange
         }
 
         var schemaVersionElement = root.GetProperty("SchemaVersion");
-        if (schemaVersionElement.ValueKind != JsonValueKind.Number || !schemaVersionElement.TryGetInt32(out var schemaVersion))
+        int schemaVersion = 0;
+        if (schemaVersionElement.ValueKind != JsonValueKind.Number || !schemaVersionElement.TryGetInt32(out schemaVersion))
         {
             errors.Add("Schema version must be an integer.");
         }
@@ -318,7 +349,7 @@ public static partial class ConfigurationProfileExchange
         }
         else if (schemaVersion < 1)
         {
-            errors.Add($"Schema version {schemaVersion} is not supported; this build imports version {SchemaVersion} documents.");
+            errors.Add($"Schema version {schemaVersion} is not supported; this build imports version 1 and version 2 documents.");
         }
 
         var name = root.GetProperty("Name");
@@ -331,9 +362,11 @@ public static partial class ConfigurationProfileExchange
         {
             errors.Add("Configuration must be a JSON object.");
         }
+
+        return schemaVersion;
     }
 
-    private static void ValidateConfiguration(JsonElement configuration, List<string> errors)
+    private static void ValidateConfiguration(JsonElement configuration, List<string> errors, int schemaVersion)
     {
         var present = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in configuration.EnumerateObject())
@@ -367,6 +400,28 @@ public static partial class ConfigurationProfileExchange
                     errors.Add("Per-slot context limit must be null or a positive integer.");
                 }
             }
+            else if (name == NullableGpuOffloadLayersProperty && schemaVersion >= 2)
+            {
+                if (property.Value.ValueKind == JsonValueKind.Number)
+                {
+                    RequireIntegerInRange(property.Value, 0, int.MaxValue, errors);
+                }
+                else if (property.Value.ValueKind != JsonValueKind.Null)
+                {
+                    errors.Add("GPU offload layers must be null or a non-negative integer.");
+                }
+            }
+            else if (name == NullableCpuThreadsProperty && schemaVersion >= 2)
+            {
+                if (property.Value.ValueKind == JsonValueKind.Number)
+                {
+                    RequireIntegerInRange(property.Value, 1, int.MaxValue, errors);
+                }
+                else if (property.Value.ValueKind != JsonValueKind.Null)
+                {
+                    errors.Add("CPU thread pool size must be null or a positive integer.");
+                }
+            }
             else if (StringListConfigurationProperties.Contains(name))
             {
                 RequireStringArray(property.Value, errors);
@@ -381,7 +436,7 @@ public static partial class ConfigurationProfileExchange
             }
         }
 
-        foreach (var required in RequiredConfigurationProperties)
+        foreach (var required in schemaVersion >= 2 ? RequiredConfigurationPropertiesV2 : RequiredConfigurationProperties)
         {
             if (!present.Contains(required))
             {
@@ -811,7 +866,7 @@ public static partial class ConfigurationProfileExchange
         public string Format { get; set; } = FormatIdentifier;
         public int SchemaVersion { get; set; } = ConfigurationProfileExchange.SchemaVersion;
         public string Name { get; set; } = string.Empty;
-        public ExportedConfiguration Configuration { get; set; } = new();
+        public JsonNode Configuration { get; set; } = new JsonObject();
     }
 
     private sealed class ExportedConfiguration
@@ -835,6 +890,8 @@ public static partial class ConfigurationProfileExchange
         public bool UseMockModels { get; set; }
         public bool EnableVision { get; set; }
         public string? SelectedProjectorPath { get; set; }
+        public int? GpuOffloadLayers { get; set; }
+        public int? CpuThreads { get; set; }
         public ExportedMonitoring Monitoring { get; set; } = new();
 
         public static ExportedConfiguration FromSettings(InferenceServerSettings settings) => new()
@@ -858,6 +915,8 @@ public static partial class ConfigurationProfileExchange
             UseMockModels = settings.UseMockModels,
             EnableVision = settings.EnableVision,
             SelectedProjectorPath = settings.SelectedProjectorPath,
+            GpuOffloadLayers = settings.GpuOffloadLayers,
+            CpuThreads = settings.CpuThreads,
             Monitoring = ExportedMonitoring.FromSettings(settings.Monitoring),
         };
     }

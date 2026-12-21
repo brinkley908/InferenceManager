@@ -381,6 +381,8 @@ public static class ConfigurationProfileOperations
         live.ParallelSlots = snapshot.ParallelSlots;
         live.GpuDevices = [.. snapshot.GpuDevices];
         live.SplitMode = snapshot.SplitMode;
+        live.GpuOffloadLayers = snapshot.GpuOffloadLayers;
+        live.CpuThreads = snapshot.CpuThreads;
         live.AutoFit = snapshot.AutoFit;
         live.FlashAttention = snapshot.FlashAttention;
         live.KvUnified = snapshot.KvUnified;

@@ -130,6 +130,20 @@ public static class ConfigurationComparer
     /// </summary>
     public const string ModelSearchDirectoriesSettingLabel = "Model search directories";
 
+    /// <summary>
+    /// Setting label of the GPU offload layers row. A null value means the
+    /// engine-managed automatic behaviour and is displayed as "Auto" by the
+    /// presentation layer.
+    /// </summary>
+    public const string GpuOffloadLayersSettingLabel = "GPU offload layers";
+
+    /// <summary>
+    /// Setting label of the CPU thread pool size row. A null value means the
+    /// engine-managed automatic behaviour and is displayed as "Auto" by the
+    /// presentation layer.
+    /// </summary>
+    public const string CpuThreadsSettingLabel = "CPU thread pool size";
+
     private const string GpuRowPrefix = "GPU ";
     private const string GpuRowSeparator = " — ";
 
@@ -237,6 +251,8 @@ public static class ConfigurationComparer
                     Row("Parallel slots", left.ParallelSlots, right.ParallelSlots),
                     Row("GPU devices", left.GpuDevices, right.GpuDevices),
                     Row("Split mode", left.SplitMode, right.SplitMode),
+                    Row(GpuOffloadLayersSettingLabel, left.GpuOffloadLayers, right.GpuOffloadLayers),
+                    Row(CpuThreadsSettingLabel, left.CpuThreads, right.CpuThreads),
                     Row("Automatic GPU fitting", left.AutoFit, right.AutoFit),
                     Row("Flash attention", left.FlashAttention, right.FlashAttention),
                 ],

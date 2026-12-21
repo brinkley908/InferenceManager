@@ -125,7 +125,14 @@ public sealed class ConfigurationProfileExchangeTests
         using var parsed = JsonDocument.Parse(document);
         Assert.Equal(JsonValueKind.Object, parsed.RootElement.ValueKind);
         Assert.Equal(ConfigurationProfileExchange.FormatIdentifier, parsed.RootElement.GetProperty("Format").GetString());
-        Assert.Equal(ConfigurationProfileExchange.SchemaVersion, parsed.RootElement.GetProperty("SchemaVersion").GetInt32());
+
+        // Both new nullable controls are automatic (null) in the default
+        // settings, so the export keeps the legacy version 1 envelope shape
+        // without those properties.
+        Assert.Equal(1, parsed.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.False(parsed.RootElement.GetProperty("Configuration").TryGetProperty("GpuOffloadLayers", out _));
+        Assert.False(parsed.RootElement.GetProperty("Configuration").TryGetProperty("CpuThreads", out _));
+
         Assert.Equal("RoundTrip", parsed.RootElement.GetProperty("Name").GetString());
         Assert.Equal(JsonValueKind.Object, parsed.RootElement.GetProperty("Configuration").ValueKind);
 

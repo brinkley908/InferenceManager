@@ -15,6 +15,13 @@ public static class ConfigurationComparisonDisplay
     /// <summary>Label shown for values that are unset or null.</summary>
     public const string UnsetValueLabel = "Not set";
 
+    /// <summary>
+    /// Label shown for unset values whose absence is meaningful engine-managed
+    /// automatic behaviour (nullable inference controls such as GPU offload
+    /// layers and CPU thread pool size).
+    /// </summary>
+    public const string AutomaticValueLabel = "Auto";
+
     /// <summary>Label shown for empty collections.</summary>
     public const string EmptyCollectionLabel = "(none)";
 
@@ -149,18 +156,24 @@ public static class ConfigurationComparisonDisplay
 
         /// <summary>Collection items render one per line, preserving their original order (directory lists).</summary>
         OnePerLine,
+
+        /// <summary>Unset values render as "Auto", marking engine-managed automatic behaviour.</summary>
+        UnsetAsAutomatic,
     }
 
     /// <summary>
     /// Selects the value rendering for a comparison row based on its setting
     /// label: API ports never show thousands separators, directory lists show
-    /// one entry per line, everything else uses the default rendering.
+    /// one entry per line, nullable inference controls mark unset values as
+    /// "Auto", everything else uses the default rendering.
     /// </summary>
     public static ComparisonValueFormat FormatForSetting(string setting) => setting switch
     {
         ConfigurationComparer.ApiPortSettingLabel => ComparisonValueFormat.PortNoGrouping,
         ConfigurationComparer.BackendLibraryDirectoriesSettingLabel => ComparisonValueFormat.OnePerLine,
         ConfigurationComparer.ModelSearchDirectoriesSettingLabel => ComparisonValueFormat.OnePerLine,
+        ConfigurationComparer.GpuOffloadLayersSettingLabel => ComparisonValueFormat.UnsetAsAutomatic,
+        ConfigurationComparer.CpuThreadsSettingLabel => ComparisonValueFormat.UnsetAsAutomatic,
         _ => ComparisonValueFormat.Auto,
     };
 
@@ -174,7 +187,7 @@ public static class ConfigurationComparisonDisplay
     /// </summary>
     public static string FormatValue(object? value, ComparisonValueFormat format = ComparisonValueFormat.Auto) => value switch
     {
-        null => UnsetValueLabel,
+        null => format == ComparisonValueFormat.UnsetAsAutomatic ? AutomaticValueLabel : UnsetValueLabel,
         bool flag => flag ? "On" : "Off",
         int number => format == ComparisonValueFormat.PortNoGrouping
             ? number.ToString("0", CultureInfo.InvariantCulture)
