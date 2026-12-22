@@ -160,6 +160,12 @@ public static class GGUFMetadataReader
             }
 
             string? architecture = null;
+            // Conflicting general.architecture declarations make the block
+            // count ambiguous. Once a conflict has been observed the flag is
+            // sticky: subsequent declarations, including repeated identical
+            // ones, cannot clear it. The Architecture property itself keeps
+            // the original last-string assignment behaviour.
+            var ambiguousArchitecture = false;
             string? generalType = null;
             string? generalName = null;
             string? baseName = null;
@@ -167,6 +173,16 @@ public static class GGUFMetadataReader
             bool? hasVisionEncoder = null;
             long? projectionDimension = null;
             var visionIndicatorKeys = 0;
+
+            // Architecture-specific transformer block count candidates. The
+            // "<architecture>.block_count" key may appear before or after
+            // general.architecture, so every candidate is collected here and
+            // resolved by exact key match once the architecture is known.
+            // Non-integer values under a candidate key are captured as
+            // invalid evidence rather than silently ignored, so that a valid
+            // integer combined with an invalid value under the identical key
+            // is treated as ambiguous.
+            var blockCountCandidates = new List<(string Key, long Value, bool Valid)>();
 
             for (ulong i = 0; i < keyValueCount; i++)
             {
@@ -180,6 +196,22 @@ public static class GGUFMetadataReader
                     visionIndicatorKeys++;
                 }
 
+                // Capture "*.block_count" candidates of every type; resolution
+                // against the exact architecture happens after the loop.
+                if (key.EndsWith(".block_count", StringComparison.Ordinal))
+                {
+                    if (type is 0 or 1 or 2 or 3 or 4 or 5 or 10 or 11)
+                    {
+                        blockCountCandidates.Add((key, ReadBlockCountCandidate(reader, type), true));
+                    }
+                    else
+                    {
+                        blockCountCandidates.Add((key, 0, false));
+                        SkipValue(reader, type);
+                    }
+                    continue;
+                }
+
                 // Capture the identity and projector evidence keys that
                 // establish model capability and projector compatibility.
                 if (type == GgufTypeString)
@@ -187,7 +219,16 @@ public static class GGUFMetadataReader
                     switch (key)
                     {
                         case "general.architecture":
-                            architecture = ReadStringValue(reader, type);
+                            var declaredArchitecture = ReadStringValue(reader, type);
+                            if (architecture is not null
+                                && !string.Equals(architecture, declaredArchitecture, StringComparison.Ordinal))
+                            {
+                                ambiguousArchitecture = true;
+                            }
+                            // The original reader assigned every encountered
+                            // declaration to Architecture; keep that
+                            // last-string behaviour for existing consumers.
+                            architecture = declaredArchitecture;
                             continue;
                         case "general.type":
                             generalType = ReadStringValue(reader, type);
@@ -225,6 +266,9 @@ public static class GGUFMetadataReader
                 FilePath = path,
                 Version = (int)version,
                 Architecture = architecture,
+                BlockCount = ambiguousArchitecture
+                    ? null
+                    : ResolveBlockCount(architecture, generalType, blockCountCandidates),
                 Type = generalType,
                 Name = generalName,
                 Basename = baseName,
@@ -243,6 +287,67 @@ public static class GGUFMetadataReader
 
     private const uint GgufTypeString = 8;
     private const uint GgufTypeBoolean = 7;
+
+    /// <summary>
+    /// Resolves the transformer block count from the captured candidates:
+    /// only the exact "&lt;architecture&gt;.block_count" key of the declared
+    /// general.architecture is considered. Zero, negative, overflowing,
+    /// mixed-type and ambiguous (conflicting) values are treated as
+    /// unavailable; a confirmed projector (general.type = mmproj) never
+    /// provides text-model guidance; the value is never invented from other
+    /// metadata.
+    /// </summary>
+    private static int? ResolveBlockCount(string? architecture, string? generalType, List<(string Key, long Value, bool Valid)> candidates)
+    {
+        // A confirmed multimodal projector must never provide a text model's
+        // offload guidance. Genuine multimodal language models declare a
+        // non-mmproj general.type and are unaffected.
+        if (string.Equals(generalType, "mmproj", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (string.IsNullOrEmpty(architecture) || candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var expectedKey = architecture + ".block_count";
+        var matching = candidates
+            .Where(candidate => string.Equals(candidate.Key, expectedKey, StringComparison.Ordinal))
+            .ToList();
+
+        // A valid integer combined with an invalid value under the identical
+        // key is ambiguous and therefore unavailable. Invalid candidates of
+        // unrelated architectures never reach this point.
+        if (matching.Any(candidate => !candidate.Valid))
+        {
+            return null;
+        }
+
+        var distinct = matching.Select(candidate => candidate.Value).Distinct().ToList();
+
+        return distinct.Count == 1 && distinct[0] is > 0 and <= int.MaxValue
+            ? (int)distinct[0]
+            : null;
+    }
+
+    /// <summary>
+    /// Reads an integer-typed block-count candidate value. Signed types keep
+    /// their sign; unsigned 64-bit values are widened unchecked so that values
+    /// beyond the signed range surface as negative and are rejected as
+    /// unavailable rather than silently clamped.
+    /// </summary>
+    private static long ReadBlockCountCandidate(BinaryReader reader, uint type) => type switch
+    {
+        0 => reader.ReadByte(),
+        1 => reader.ReadSByte(),
+        2 => reader.ReadUInt16(),
+        3 => reader.ReadInt16(),
+        4 => reader.ReadUInt32(),
+        5 => reader.ReadInt32(),
+        _ => unchecked((long)ReadUInt64(reader)), // types 10 (u64) and 11 (i64)
+    };
 
     private static bool IsVisionIndicatorKey(string key) =>
         key.StartsWith("clip.", StringComparison.OrdinalIgnoreCase)
@@ -342,8 +447,22 @@ public sealed record GGUFModelMetadata
 
     public int Version { get; init; }
 
-    /// <summary>The general.architecture metadata value, when present.</summary>
+    /// <summary>
+    /// The general.architecture metadata value, when present. When the
+    /// metadata declares the key more than once, the last declaration wins
+    /// (the original assignment behaviour); duplicate declarations affect
+    /// only <see cref="BlockCount"/>, never this property.
+    /// </summary>
     public string? Architecture { get; init; }
+
+    /// <summary>
+    /// The transformer block count, from the exact
+    /// "&lt;architecture&gt;.block_count" metadata key, when present and
+    /// valid (positive, non-overflowing, unambiguous). Null means unverified;
+    /// it is guidance for a future slider maximum, never an offload default,
+    /// a backend limit or a settings value.
+    /// </summary>
+    public int? BlockCount { get; init; }
 
     /// <summary>The general.type metadata value, when present (e.g. "model", "mmproj").</summary>
     public string? Type { get; init; }
