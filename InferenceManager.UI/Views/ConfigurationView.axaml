@@ -88,7 +88,7 @@
 						<TextBlock Text="Inference settings" FontWeight="SemiBold" />
 					</Expander.Header>
 					<StackPanel Spacing="8">
-						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
 							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="Context length (tokens)" Margin="0,4,16,4" />
 							<NumericUpDown Grid.Row="0" Grid.Column="1" Value="{Binding ContextSize}" Minimum="0" Increment="1024" Margin="0,4" HorizontalAlignment="Stretch" />
 
@@ -113,7 +113,44 @@
 								<TextBlock Classes="muted" VerticalAlignment="Center" Text="Per-slot context limit" Margin="16,0,4,0" />
 								<NumericUpDown Value="{Binding KvUnifiedPerSlotContext}" Minimum="0" Increment="1024" Width="180" />
 							</StackPanel>
+
+							<TextBlock Grid.Row="7" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="GPU offload layers" Margin="0,4,16,4"
+									   ToolTip.Tip="Controls the requested maximum number of model layers stored in GPU memory. Higher values may increase VRAM use. The requested value is not a guaranteed runtime allocation.">
+							</TextBlock>
+							<Grid Grid.Row="7" Grid.Column="1" ColumnDefinitions="*,140,Auto" Margin="0,4">
+								<Slider Grid.Column="0" Minimum="0" Maximum="{Binding GpuOffloadSliderMaximum}" Value="{Binding GpuOffloadSliderValue}"
+										IsEnabled="{Binding IsGpuOffloadSliderEnabled}" VerticalAlignment="Center"
+										IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1"
+										ToolTip.Tip="Bounded visual representation of the configured value. Dragging sets a manual whole number; values entered above the range are preserved exactly and shown at the slider maximum. Disabled until a reliable model layer range is known.">
+								</Slider>
+								<NumericUpDown Grid.Column="1" Value="{Binding GpuOffloadLayers}" Minimum="0" Increment="1" ParsingNumberStyle="Integer" Margin="12,0,0,0"
+											  ToolTip.Tip="Requested maximum number of model layers stored in GPU memory; 0 keeps all layers on the CPU. Empty leaves engine-managed automatic offloading (no --gpu-layers argument). Values above the slider range are preserved exactly.">
+								</NumericUpDown>
+								<Button Grid.Column="2" Content="Reset to Auto" Margin="12,0,0,0" Command="{Binding ResetGpuOffloadToAutoCommand}"
+										ToolTip.Tip="Allows the inference engine to determine GPU offloading automatically and removes the --gpu-layers argument. CPU threads are unaffected.">
+								</Button>
+							</Grid>
+
+							<TextBlock Grid.Row="8" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="CPU thread pool size" Margin="0,4,16,4"
+									   ToolTip.Tip="Controls the CPU threads used during generation. More threads do not necessarily improve performance.">
+							</TextBlock>
+							<Grid Grid.Row="8" Grid.Column="1" ColumnDefinitions="*,140,Auto" Margin="0,4">
+								<Slider Grid.Column="0" Minimum="1" Maximum="{Binding CpuThreadsSliderMaximum}" Value="{Binding CpuThreadsSliderValue}"
+										IsEnabled="{Binding IsCpuThreadsSliderEnabled}" VerticalAlignment="Center"
+										IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1"
+										ToolTip.Tip="Bounded visual representation of the configured value, normally capped at the detected logical processor count. Dragging sets a manual whole number; values entered above the range are preserved exactly and shown at the slider maximum. Disabled until a reliable processor count is known.">
+								</Slider>
+								<NumericUpDown Grid.Column="1" Value="{Binding CpuThreads}" Minimum="1" Increment="1" ParsingNumberStyle="Integer" Margin="12,0,0,0"
+											  ToolTip.Tip="CPU threads used during generation; 1 is valid. Empty leaves engine-managed automatic thread selection (no --threads argument). Values above the slider range are preserved exactly.">
+								</NumericUpDown>
+								<Button Grid.Column="2" Content="Reset to Auto" Margin="12,0,0,0" Command="{Binding ResetCpuThreadsToAutoCommand}"
+										ToolTip.Tip="Allows the inference engine to determine CPU thread selection automatically and removes the --threads argument. GPU offload layers are unaffected.">
+								</Button>
+							</Grid>
 						</Grid>
+
+						<TextBlock Classes="muted" Margin="0,2,0,0" Text="{Binding GpuOffloadSourceText}" TextWrapping="Wrap" />
+						<TextBlock Classes="muted" Margin="0,2,0,0" Text="{Binding CpuThreadsSourceText}" TextWrapping="Wrap" />
 
 						<Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto">
 							<TextBlock Grid.Row="0" Grid.Column="0" Classes="muted" VerticalAlignment="Center" Text="K cache quantisation" Margin="0,4,16,4" />

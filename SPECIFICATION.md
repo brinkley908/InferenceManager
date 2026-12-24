@@ -578,13 +578,14 @@ WSL2 is not required. Avoid unnecessary changes to FatBoy's BIOS, virtualisation
 
 **Logs and diagnostics**
 
-- Inference server output.
+- Keep redacted managed server output across restarts in private, rotating per-user files outside the installation and repository. Bound disk usage and memory. Write asynchronously without blocking process output or inference. Surface dropped lines or storage failures. Keep disk capture independent of live viewer refresh.
+- Exclude full launch commands and protect credentials through key changes, including the key used to start an active process. Apply the same safeguards to history, clipboard and exports.
 - Startup failures.
 - Validation warnings.
 - Error messages.
 - Performance history.
-- Exportable diagnostic reports.
-- Search and filtering.
+- Search current and retained sessions by text, severity and stream. Copy selected lines or all matching lines in order. Export redacted logs and diagnostic reports with explicit destination and overwrite confirmation.
+- Show a per-start summary of observed generation threads, GPU layers offloaded and memory allocation where the backend reports them. Distinguish requested settings from observed values. Show unavailable for missing evidence, reset on each start, and never infer counts from hardware capacity or model block count. Show effective Auto values in Configuration without changing overrides, profiles or launch arguments.
 - Secret redaction.
 
 ## 16. Configuration requirements

@@ -104,6 +104,13 @@ public sealed record VisionAssessment
     /// <summary>The Enable Vision checkbox is editable only in the Supported state.</summary>
     public bool IsVisionToggleEnabled => State == VisionCapabilityState.Supported;
 
+    /// <summary>
+    /// The selected model's verified GGUF block count, when the model metadata
+    /// is available. This is slider guidance only: it is never an offload
+    /// default, a backend limit or a settings value. Null means unavailable.
+    /// </summary>
+    public int? ModelBlockCount { get; init; }
+
     /// <summary>Human-readable explanation of the current state.</summary>
     public required string StatusText { get; init; }
 }
@@ -690,6 +697,11 @@ public sealed class VisionCapabilityEvaluator
             CompatibilityEvidence = compatibilityEvidence,
             State = state,
             StatusText = BuildStatusText(state),
+
+            // Reuse the single metadata read already performed above rather
+            // than reading the model header a second time for the offload
+            // slider range.
+            ModelBlockCount = metadata?.BlockCount,
         };
     }
 

@@ -49,6 +49,10 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
         LoadFromSettings();
         RefreshDerivedText();
         EvaluateVisionState();
+        // Establish a coherent disabled CPU slider range and source text before
+        // any hardware snapshot arrives, so the control never shows an empty
+        // source text or a maximum below its minimum of 1.
+        RefreshCpuThreadsRange(null);
         _services.Settings.PropertyChanged += OnSettingsPropertyChanged;
 
         // Vision status messaging reflects whether inference is currently
@@ -71,7 +75,7 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             _services.HardwareMonitor.Sampled += OnHardwareSampledForMonitoringRows;
             if (_services.HardwareMonitor.Latest is { } latest)
             {
-                RegisterDiscoveredGpus(latest);
+                RegisterDiscoveredHardware(latest);
             }
         }
     }
@@ -291,11 +295,15 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     private void OnHardwareSampledForMonitoringRows(HardwareSnapshot snapshot)
     {
         // Hardware sampling runs on a background thread: marshal to the UI thread.
-        UiPost(() => RegisterDiscoveredGpus(snapshot));
+        UiPost(() => RegisterDiscoveredHardware(snapshot));
     }
 
-    private void RegisterDiscoveredGpus(HardwareSnapshot? snapshot)
+    internal void RegisterDiscoveredHardware(HardwareSnapshot? snapshot)
     {
+        // CPU thread availability is processed independently of GPU discovery so
+        // machines with no discovered GPUs still get a correct thread range.
+        RefreshCpuThreadsRange(snapshot?.Inventory?.LogicalProcessorCount);
+
         if (snapshot?.Inventory is not { } inventory || inventory.Gpus.Count == 0)
         {
             return;
@@ -327,6 +335,223 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     }
 
     private readonly Dictionary<string, string> _gpuNames = new();
+
+    // ---- GPU offload layers / CPU thread pool size (Task 9f.4) ----
+    // The authoritative value is the nullable setting: null means engine-
+    // managed automatic selection and the launch argument is omitted. The
+    // slider is a bounded visual representation only; programmatic range and
+    // value updates are guarded so they can never clamp an above-range manual
+    // value, replace Auto with a manual value, or re-enter SettingChanged.
+
+    private const int GpuOffloadSliderMinimum = 0;
+    private const int CpuThreadsSliderMinimum = 1;
+
+    /// <summary>
+    /// Refreshes the GPU offload slider range from the verified GGUF block
+    /// count of the currently selected model. The block count is slider
+    /// guidance only: it is neither a recommended offload value nor a hard
+    /// backend limit, and manual values outside the range are preserved
+    /// exactly. When no block count is available the slider is disabled and
+    /// numeric entry remains available.
+    /// </summary>
+    internal void RefreshGpuOffloadRange(int? modelBlockCount)
+    {
+        _syncingSliderDisplay = true;
+        try
+        {
+            IsGpuOffloadSliderEnabled = modelBlockCount is > 0;
+            GpuOffloadSliderMaximum = modelBlockCount ?? 0;
+        }
+        finally
+        {
+            _syncingSliderDisplay = false;
+        }
+
+        SyncGpuOffloadSliderDisplay();
+        UpdateGpuOffloadSourceText();
+    }
+
+    /// <summary>
+    /// Refreshes the CPU thread slider range from the detected logical
+    /// processor count. Unchanged counts produce no further UI updates.
+    /// </summary>
+    internal void RefreshCpuThreadsRange(int? logicalProcessorCount)
+    {
+        _syncingSliderDisplay = true;
+        try
+        {
+            IsCpuThreadsSliderEnabled = logicalProcessorCount is > 0;
+            // Keep the range coherent even while unknown: the CPU slider
+            // minimum is 1, so the maximum must never fall below it.
+            CpuThreadsSliderMaximum = logicalProcessorCount is > 0 ? logicalProcessorCount.Value : CpuThreadsSliderMinimum;
+        }
+        finally
+        {
+            _syncingSliderDisplay = false;
+        }
+
+        SyncCpuThreadsSliderDisplay();
+        UpdateCpuThreadsSourceText();
+    }
+
+    private void SyncGpuOffloadSliderDisplay()
+    {
+        _syncingSliderDisplay = true;
+        try
+        {
+            // An above-range manual value is preserved exactly in the setting;
+            // the slider itself only shows the bounded representation.
+            GpuOffloadSliderValue = ClampForSlider(GpuOffloadLayers, GpuOffloadSliderMinimum, GpuOffloadSliderMaximum);
+        }
+        finally
+        {
+            _syncingSliderDisplay = false;
+        }
+    }
+
+    private void SyncCpuThreadsSliderDisplay()
+    {
+        _syncingSliderDisplay = true;
+        try
+        {
+            CpuThreadsSliderValue = ClampForSlider(CpuThreads, CpuThreadsSliderMinimum, CpuThreadsSliderMaximum);
+        }
+        finally
+        {
+            _syncingSliderDisplay = false;
+        }
+    }
+
+    /// <summary>
+    /// Maps an authoritative value onto the bounded slider range. Null (Auto)
+    /// is shown at the range minimum as a visual placeholder only; it is never
+    /// written back as a manual value.
+    /// </summary>
+    private static double ClampForSlider(int? value, double minimum, double maximum)
+    {
+        if (value is null)
+        {
+            return minimum;
+        }
+
+        return Math.Clamp(value.Value, minimum, Math.Max(minimum, maximum));
+    }
+
+    partial void OnGpuOffloadSliderValueChanged(double value) => OnSliderValueChangedForGpu(value);
+
+    partial void OnCpuThreadsSliderValueChanged(double value) => OnSliderValueChangedForCpu(value);
+
+    private void OnSliderValueChangedForGpu(double value)
+    {
+        if (_syncingSliderDisplay || _isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        // A slider movement explicitly establishes a new manual whole number.
+        var manual = (int)Math.Round(value);
+        if (GpuOffloadLayers == manual)
+        {
+            // Successive fractional slider positions can round to the same
+            // integer as the authoritative value. Re-synchronise the display
+            // anyway so the thumb always rests on an exact whole-number
+            // position; the guard prevents re-entrant handling.
+            SyncGpuOffloadSliderDisplay();
+            return;
+        }
+
+        GpuOffloadLayers = manual;
+    }
+
+    private void OnSliderValueChangedForCpu(double value)
+    {
+        if (_syncingSliderDisplay || _isLoading || _writeBackInProgress)
+        {
+            return;
+        }
+
+        var manual = (int)Math.Round(value);
+        if (CpuThreads == manual)
+        {
+            // Successive fractional slider positions can round to the same
+            // integer as the authoritative value. Re-synchronise the display
+            // anyway so the thumb always rests on an exact whole-number
+            // position; the guard prevents re-entrant handling.
+            SyncCpuThreadsSliderDisplay();
+            return;
+        }
+
+        CpuThreads = manual;
+    }
+
+    private void UpdateGpuOffloadSourceText()
+    {
+        var builder = new System.Text.StringBuilder();
+        if (GpuOffloadLayers is { } value)
+        {
+            builder.Append("Manual override — --gpu-layers ").Append(value.ToString()).Append(" is passed on start.");
+            if (!IsGpuOffloadSliderEnabled)
+            {
+                builder.Append(" The model layer range is unavailable; numeric entry remains available.");
+            }
+            else if (value > GpuOffloadSliderMaximum)
+            {
+                builder.Append(" The value exceeds the displayed model range and is preserved exactly.");
+            }
+        }
+        else
+        {
+            builder.Append("Auto — engine-managed automatic offloading; no --gpu-layers argument is passed.");
+            if (!IsGpuOffloadSliderEnabled)
+            {
+                builder.Append(" The model layer range is unavailable; numeric entry remains available.");
+            }
+        }
+
+        GpuOffloadSourceText = builder.ToString();
+    }
+
+    private void UpdateCpuThreadsSourceText()
+    {
+        var builder = new System.Text.StringBuilder();
+        if (CpuThreads is { } value)
+        {
+            builder.Append("Manual override — --threads ").Append(value.ToString()).Append(" is passed on start.");
+            if (!IsCpuThreadsSliderEnabled)
+            {
+                builder.Append(" The processor count is unavailable; numeric entry remains available.");
+            }
+            else if (value > CpuThreadsSliderMaximum)
+            {
+                builder.Append(" The value exceeds the detected logical processor count and is preserved exactly.");
+            }
+        }
+        else
+        {
+            builder.Append("Auto — engine-managed thread selection; no --threads argument is passed.");
+            if (!IsCpuThreadsSliderEnabled)
+            {
+                builder.Append(" The processor count is unavailable; numeric entry remains available.");
+            }
+        }
+
+        CpuThreadsSourceText = builder.ToString();
+    }
+
+    /// <summary>
+    /// Resets GPU offload layers to engine-managed automatic selection only.
+    /// CPU thread configuration is never modified. Reset participates in the
+    /// normal unsaved-change flow; nothing is saved automatically.
+    /// </summary>
+    [RelayCommand]
+    private void ResetGpuOffloadToAuto() => GpuOffloadLayers = null;
+
+    /// <summary>
+    /// Resets CPU thread pool size to engine-managed automatic selection only.
+    /// GPU offload configuration is never modified.
+    /// </summary>
+    [RelayCommand]
+    private void ResetCpuThreadsToAuto() => CpuThreads = null;
 
     private void RebuildMonitoringRows()
     {
@@ -508,6 +733,10 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
 
             EnableVision = settings.EnableVision;
             IsVisionToggleEnabled = assessment.IsVisionToggleEnabled;
+
+            // The verified GGUF block count from the same single metadata read
+            // that backs the vision assessment only guides the slider range.
+            RefreshGpuOffloadRange(assessment.ModelBlockCount);
             AreProjectorSettingsVisible = assessment.ModelCapability != ModelVisionCapability.TextOnlyConfirmed;
             ProjectorPathText = settings.SelectedProjectorPath ?? string.Empty;
             VisionStatusText = assessment.StatusText;
@@ -689,6 +918,47 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     [ObservableProperty]
     private int? _parallelSlots;
 
+    // ---- GPU offload layers / CPU thread pool size (Task 9f.4) ----
+    // The nullable settings are the authoritative values: null means engine-
+    // managed automatic selection, so the launch argument is omitted entirely.
+    // The slider display fields are bounded visual representations only; they
+    // never overwrite the authoritative value when out of range.
+
+    [ObservableProperty]
+    private int? _gpuOffloadLayers;
+
+    [ObservableProperty]
+    private int? _cpuThreads;
+
+    [ObservableProperty]
+    private double _gpuOffloadSliderValue;
+
+    [ObservableProperty]
+    private double _gpuOffloadSliderMaximum;
+
+    [ObservableProperty]
+    private bool _isGpuOffloadSliderEnabled;
+
+    [ObservableProperty]
+    private string _gpuOffloadSourceText = string.Empty;
+
+    [ObservableProperty]
+    private double _cpuThreadsSliderValue;
+
+    [ObservableProperty]
+    private double _cpuThreadsSliderMaximum;
+
+    [ObservableProperty]
+    private bool _isCpuThreadsSliderEnabled;
+
+    [ObservableProperty]
+    private string _cpuThreadsSourceText = string.Empty;
+
+    // Suppresses re-entrant handling while the view model itself moves the
+    // sliders, so Avalonia range coercion on programmatic updates can never be
+    // mistaken for a user gesture and cannot clamp an above-range value.
+    private bool _syncingSliderDisplay;
+
     [ObservableProperty]
     private bool _autoFit;
 
@@ -751,6 +1021,29 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
     partial void OnApiPortChanged(int? value) => SettingChanged();
     partial void OnContextSizeChanged(int? value) => SettingChanged();
     partial void OnParallelSlotsChanged(int? value) => SettingChanged();
+    partial void OnGpuOffloadLayersChanged(int? value)
+    {
+        if (!_isLoading && !_writeBackInProgress)
+        {
+            SettingChanged();
+        }
+
+        // Display synchronisation always runs, including during load: the
+        // programmatic update is guarded against re-entrance separately.
+        SyncGpuOffloadSliderDisplay();
+        UpdateGpuOffloadSourceText();
+    }
+
+    partial void OnCpuThreadsChanged(int? value)
+    {
+        if (!_isLoading && !_writeBackInProgress)
+        {
+            SettingChanged();
+        }
+
+        SyncCpuThreadsSliderDisplay();
+        UpdateCpuThreadsSourceText();
+    }
     partial void OnAutoFitChanged(bool value) => SettingChanged();
     partial void OnFlashAttentionChanged(bool value) => SettingChanged();
     partial void OnKvUnifiedChanged(bool value) => SettingChanged();
@@ -779,6 +1072,8 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             ApiPort = settings.ApiPort;
             ContextSize = settings.ContextSize;
             ParallelSlots = settings.ParallelSlots;
+            GpuOffloadLayers = settings.GpuOffloadLayers;
+            CpuThreads = settings.CpuThreads;
             AutoFit = settings.AutoFit;
             FlashAttention = settings.FlashAttention;
             KvUnified = settings.KvUnified;
@@ -827,6 +1122,8 @@ public sealed partial class ConfigurationViewModel : ViewModelBase
             settings.ApiPort = ApiPort ?? 0;
             settings.ContextSize = ContextSize ?? 0;
             settings.ParallelSlots = ParallelSlots ?? 0;
+            settings.GpuOffloadLayers = GpuOffloadLayers;
+            settings.CpuThreads = CpuThreads;
             settings.AutoFit = AutoFit;
             settings.FlashAttention = FlashAttention;
             settings.KvUnified = KvUnified;
